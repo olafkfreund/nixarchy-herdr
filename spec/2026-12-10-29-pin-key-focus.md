@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 29
 intent: intent/2026-12-10-29-pin-key-focus.md
 ---
