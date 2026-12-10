@@ -6,9 +6,9 @@ coders: {}   # no step is handed off: each step builds on the previous one in th
 reviewers:
   - codex   # plan review (agent-team on, steps are not all light) and the diff review, read-only
 tiers:
-  1: standard   # new read-only subcommand with local and remote paths, a jq parser over untrusted screen text, and regression cases
-  2: standard   # new model state, a process, a toggle and a stale-result guard; node regression cases
-  3: standard   # a new block in the shared agent delegate (height and highlight); a ui-card regression check
+  1: standard   # new read-only subcommand with local and remote paths, a bounded jq parser over untrusted screen text, and regression cases
+  2: standard   # new model state, per-run processes, a toggle and stale-result guards; node and headless QML regression cases
+  3: standard   # a new block in the shared agent delegate (height, highlight, click area); ui-card regression checks
   4: light      # README, the key sheet and the manifest version; checked by the existing suites
   5: standard   # live checks in a disposable microVM; no code
 ---
@@ -21,202 +21,341 @@ tiers:
   - It is read-only.
   - Its arguments are validated as `cmd_focus` validates them.
   - It runs `herdr [--session <name>] agent explain --json <pane>`, through
-    `bounded 4` locally or `ssh_run … 4` remotely, with stdin `</dev/null`.
-- **Output:**
+    `bounded 4` locally or `ssh_run … 4` remotely.
+- **Output:** one JSON line.
 
   ```json
   {"ok":true,"agent":…,"state":…,"rule":…,"region":…,"evidence":…,"note":…}
   ```
 
-  - `evidence` is the **matched rule's** `evidence.region_preview` from
-    `evaluated_rules`, with control characters other than newline dropped, cut
-    to 8 lines and 600 characters, and `…` when cut.
+  - `evidence` is the matched rule's `evidence.region_preview`, with control
+    characters other than newline dropped, cut to 8 lines and 600 characters,
+    and `…` when cut.
   - `rule` and `region` come from `matched_rule`, or `""`.
   - `note` is `fallback_reason`, else `warning`, else `""`, cut to 200.
-  - All cutting happens in `jq`.
 - **Errors**, in the usual `die` JSON:
-  - herdr's `{"error":{"message"}}`, cut to 200;
+  - herdr's own message;
   - "this herdr cannot explain agents (needs 0.9.5 or later)";
   - "timed out: explain";
   - "<host> is unreachable";
   - "unexpected output from herdr".
-- **Demo mode:** a canned blocked "permission" answer, no call.
+- **Demo mode:** a canned blocked answer, no call.
 - **Model state per surface:** `explainKey`, `explainText`, `explainPending`,
-  `explainGen`.
-  - The process is `explainProc`, one per model. It does not use a
-    `HerdrActions` slot.
-  - `requestExplain()` works on the agent under the cursor:
-    - app rows and no agent do nothing;
-    - the same key toggles the block off;
-    - a new request stops a running one, and `explainGen` drops its answer.
-  - Closing the panel, or the cursor leaving that agent, hides the block.
-    A rebuild keeping the same key keeps it.
-- **Card:** the `w` key calls `panel.requestExplain()`. The agent delegate shows
-  a plain-text block (`Text.PlainText`) under the row. Its text is small, dim,
-  mono and wrapped. There is no mouse button. The footer line is unchanged.
-- **Docs:** README and `bin/herdr-menu-keys` get a `w` line ("classic herdr
-  only").
+  `explainGen`. It does not use a `HerdrActions` slot.
+  - `w` toggles the block.
+  - App rows and no agent do nothing.
+  - Closing the panel, or the selection leaving that agent, hides it.
+- **Card:** the `w` key, and a plain-text block under the agent row. There is
+  no mouse button, and the footer line is unchanged.
+- **Docs:** README and `bin/herdr-menu-keys`.
 - **Rejected:**
   - explaining on each poll;
-  - showing it in the `actionError` line;
+  - the `actionError` line;
   - a `HerdrActions` slot;
   - passing the full JSON on;
   - parsing the text form.
+
+## Plan-level decisions (revised after Codex plan review r1)
+
+- **R1. One process per run, never a shared one.**
+  - Each request creates its own `Process` from a `Component`
+    (`explainRunner`), with its `gen` and `key` fixed at creation.
+  - A completion reports its **own** gen and key, so a late answer from run A
+    can never be applied under run B.
+  - A run stores its stdout and its exit, and completes only when both have
+    arrived, in either order. A stop with neither is "could not start". This is
+    the `HerdrActions.storeResult` / `startFailed` pattern
+    (`HerdrActions.qml:89`–`:100`), including "exited already: not a failed
+    start".
+  - A finished or superseded run is stopped and destroyed.
+- **R2. The selection is checked after every change.**
+  - `syncExplain()` hides the block unless the agent under the cursor has key
+    `explainKey`.
+  - It runs from `onCursorChanged`, **and at the end of `rebuild()`**: a refresh
+    can swap the agent at the same index without changing `cursor`.
+  - Hiding bumps `explainGen`, so a pending run for the old key is dropped even
+    if that key comes back later.
+- **R3. Bounded capture in the script.**
+  - stdout goes through
+    `head -c $((EXPLAIN_BYTE_CAP + 1))` with `EXPLAIN_BYTE_CAP=262144`. The
+    producer's status comes from `PIPESTATUS[0]`, the `snapshot_for` pattern
+    (`bin/herdr-sessions:603`).
+  - Over the cap gives "unexpected output from herdr".
+  - stderr goes to a file in `RUN_DIR`, capped at 2048 bytes. It is used only to
+    recognise an unknown subcommand, and is never shown, logged or returned.
+- **R4. Strict parsing.**
+  - The captured stdout goes through `jq -s`, and must be **exactly one JSON
+    object**, else "unexpected output from herdr". That covers empty input, two
+    objects, and an object followed by junk.
+  - An object with `.error` gives `.error.message`, cut to 200, or "herdr could
+    not explain that agent" when the message is missing.
+  - `agent` and `state` must be non-empty strings, else "unexpected output from
+    herdr".
+  - A null `matched_rule` gives `rule = region = evidence = ""`, and the UI shows
+    the state alone, with no ` · `.
+  - A non-zero exit that is not a timeout, unreachable or unknown subcommand
+    gives "herdr could not explain that agent".
+- **R5. Handlers are thin, and their wiring is asserted.**
+  - Each QML handler calls one named function: `syncExplain()`, `hideExplain()`,
+    or the runner's completion.
+  - The node tests exercise the functions, and source assertions check that each
+    handler calls its function.
+  - A new headless QML test with two real models exercises real signal delivery
+    (step 2).
+- **R6. Display.**
+  - The block wraps the whole (already capped) text. It has no
+    `maximumLineCount`, so nothing is clipped. At most 8 source lines and 600
+    characters can wrap to more visual lines on a narrow card; that is accepted.
+  - The row's click `MouseArea` and tint cover only the title lines, so a click
+    on the explanation does not focus the pane.
+  - The dropdown and the pinned card share the panel's model, so an explanation
+    shown before pinning stays on the pinned card. That is intended: it is the
+    same surface. The menu has its own model.
 
 ## Steps
 
 1. **Script: `explain`.**
    - **`bin/herdr-sessions`:**
-     - Add `cmd_explain` after `cmd_focus` (`:938`–`:970`), with the same
-       argument checks and the same local/remote split. The remote command is
-       quoted with `printf '%q '` exactly as in `cmd_focus`.
-     - Capture stdout, and on failure stderr too (the unknown-subcommand
-       check). Keep the exit code.
-     - Parse with `jq -c`. An `.error.message` dies with it. JSON without
-       `.agent` or `.state` dies with "unexpected output from herdr".
-   - **Dispatcher:** add an `explain)` arm next to `focus)` (`:1535`). In demo
-     mode it prints:
+     - Add `EXPLAIN_BYTE_CAP=262144` beside `SNAPSHOT_BYTE_CAP`.
+     - Add `cmd_explain` after `cmd_focus` (`:938`–`:970`):
+       - argument checks as `cmd_focus`;
+       - `run_dir_init` for the stderr file;
+       - local: `bounded 4 "${cmd[@]}" </dev/null 2>"$err" | head -c …`.
+         Local `focus` does not redirect stdin today; this must;
+       - remote: `ssh_run "$(printf '%q ' "${cmd[@]}")" 4 </dev/null 2>"$err" |
+         head -c …`;
+       - status from `PIPESTATUS[0]`, and stderr capped by
+         `head -c 2048 "$err"`;
+       - classify in this order:
+         1. timeout;
+         2. remote exit 255 gives unreachable;
+         3. an unknown subcommand: non-zero exit, and stderr matching
+           `unrecognized subcommand|unexpected argument|Usage: herdr agent`;
+         4. over the cap;
+         5. R4 parsing.
+     - **Dispatcher:** an `explain)` arm next to `focus)` (`:1535`). In demo mode
+       it prints, without validating against a server:
 
-     ```json
-     {"ok":true,"agent":"claude","state":"blocked","rule":"permission_prompt",
-      "region":"prompt_box_body",
-      "evidence":"Allow edit to src/x.rs?\n1. Yes\n2. No","note":""}
-     ```
+       ```json
+       {"ok":true,"agent":"claude","state":"blocked","rule":"permission_prompt",
+        "region":"prompt_box_body",
+        "evidence":"Allow edit to src/<b>x</b>.rs?\n1. Yes\n2. No","note":""}
+       ```
 
-     Otherwise it calls `cmd_explain "${1-}" "${2-}"`.
+       The markup-looking `<b>` is there on purpose, so the live check can see
+       plain-text rendering. Otherwise it calls `cmd_explain "${1-}" "${2-}"`.
    - **`tests/herdr-sessions.sh`:**
-     - The fake herdr gets an `"agent explain"` arm (beside `"agent focus"`,
-       `:85`). It prints `$FAKE_EXPLAIN` (a JSON body). With
-       `FAKE_EXPLAIN_RC=2` and `FAKE_EXPLAIN_ERR` it prints that to stderr and
-       exits 2. `FAKE_EXPLAIN_SLEEP` lets a timeout be tested.
-     - New case 103, with checks for:
-       - a local success with only the matched rule's preview, the fields and
-         `""` defaults;
-       - `--session` for a non-default session, and none for `default`;
-       - remote through `FAKE_SSH_RUN=1`, plus the unreachable path (the fake
-         ssh without `FAKE_SSH_RUN` exits 0 with no output, which is
-         "unexpected output");
-       - herdr's error message;
-       - the unknown subcommand;
-       - a timeout;
-       - bad session and bad pane refused, with no herdr call in `$FAKE_LOG`;
-       - a control character dropped;
-       - 8 lines, 600 characters and `…`;
-       - demo mode answering with no `agent explain` in `$FAKE_LOG`.
+     - **The fake herdr** gets an `"agent explain"` arm. It prints
+       `$FAKE_EXPLAIN` to stdout, and `$FAKE_EXPLAIN_ERR` to stderr. It exits
+       `${FAKE_EXPLAIN_RC:-0}`, and sleeps `${FAKE_EXPLAIN_SLEEP:-0}` first.
+       `FAKE_EXPLAIN_BYTES` pads stdout, for the cap.
+     - **The fake ssh** gets `FAKE_SSH_RC`: without `FAKE_SSH_RUN` it exits
+       `${FAKE_SSH_RC:-0}`.
+     - **Case 103, with checks for:**
+       - a local success, with only the matched rule's preview, other rules'
+         previews absent, and the fields;
+       - a null `matched_rule` gives empty rule and evidence;
+       - `--session` for a non-default session, none for `default`;
+       - the local call's stdin is `/dev/null`. The fake logs `readlink
+         /proc/$$/fd/0` when `FAKE_LOG_STDIN` is set;
+       - remote success through `FAKE_SSH_RUN=1`;
+       - remote unreachable with `FAKE_SSH_RC=255` gives "is unreachable";
+       - remote empty output with exit 0 gives "unexpected output";
+       - herdr's `{"error":{"message":…}}` gives the message, and a missing
+         message gives the fallback;
+       - the unknown subcommand: exit 2 with `unrecognized subcommand` on
+         stderr;
+       - valid JSON with stderr noise still succeeds, and the stderr text
+         appears nowhere in the output;
+       - empty stdout, two objects, and an object followed by junk each give
+         "unexpected output";
+       - an empty `agent`, and a numeric `state`, give "unexpected output";
+       - an unclassified exit 3 gives "could not explain";
+       - a timeout with `FAKE_EXPLAIN_SLEEP=6` gives "timed out", run under an
+         outer `timeout 15`;
+       - over the cap gives "unexpected output";
+       - bad session and bad pane are refused, and `$FAKE_LOG` stays empty;
+       - a control character is dropped (`\u001b[31m` removed, newline kept);
+       - 9 lines cut to 8, and 700 characters cut to 600, with `…`;
+       - demo: clear the log, run a local and a `--host` explain, and assert both
+         are canned and the **whole log is empty**.
 
-   → verify: `bash tests/herdr-sessions.sh` (0 FAIL), and
-   `shellcheck bin/herdr-sessions tests/herdr-sessions.sh`.
+   → verify:
+
+   ```bash
+   bash tests/herdr-sessions.sh                                # 0 FAIL
+   shellcheck bin/herdr-sessions tests/herdr-sessions.sh
+   ```
 
    Traps:
-   - `die` prints JSON on stdout and **exits 0** (`:53`). The UI reads `ok`,
-     never the exit code. Check that the new arm keeps every output a single
-     JSON line.
-   - The fleet-guard hook blocks backticks in `git commit -m`. Commit with
-     `-F -`.
+   - `die` prints JSON on stdout and exits 0 (`:53`). The UI reads `ok`.
+   - The fake herdr logs each argument on its own line. Match `explain` lines,
+     not the literal `agent explain`.
+   - The fleet-guard hook blocks backticks in `git commit -m`. Use `-F -`.
 
-2. **Model.** In `HerdrModel.qml`:
+2. **Model** (`HerdrModel.qml`), plus node and headless tests.
    - **Properties:** `explainKey: ""`, `explainText: ""`,
-     `explainPending: false`, `explainGen: 0`.
+     `explainPending: false`, `explainGen: 0`, and `property var explainRun:
+     null` (the current run).
+   - **`Component { id: explainRunner; Process { … } }`.** Each run is created
+     with:
+     - `property int gen`, `property string key`, `out`, `code`, `gotOut`,
+       `gotExit`;
+     - a `StdioCollector` whose `onStreamFinished` stores `"out"`;
+     - `onExited` stores `"exit"`;
+     - `onRunningChanged: if (!running) root.explainStartFailed(this)`.
+
+     Each of these calls `root.explainStore(run, which, value)` or
+     `root.explainStartFailed(run)`. When both results are in, they call
+     `root.applyExplain(run.out, run.gen, run.key)` and then
+     `root.endExplainRun(run)`.
    - **`requestExplain()`:**
      - It uses `sessionAt(cursor)` and `agentAt(cursor)` (`:529`, `:534`).
-     - It refuses an app row or a missing agent, and anything failing
-       `validName(session.name)` or `validPane(agent.pane)`.
-     - If `agentKey(session, agent.pane) === explainKey`, it clears and returns.
-     - Otherwise:
-       - it stops `explainProc` if it is running;
-       - it bumps `explainGen` and sets the key;
-       - it sets `explainText = "explaining…"` and `explainPending = true`;
-       - it sets the command to `[script, (--host, h), "explain", name, pane]`,
-         sets `explainProc.gen`, and starts the process.
-   - **`applyExplain(text, gen)`:**
-     - It drops the answer unless `gen === explainGen` and `explainKey !== ""`.
-     - It parses the text. `ok` gives `state + " · " + rule`, then `evidence`
-       and `note` on their own lines, skipping empty ones. Otherwise it shows
-       the `error`. Text that won't parse shows "unexpected output from
-       herdr-sessions".
-     - It ends with `explainPending = false`.
-   - **`hideExplain()`:** bumps `explainGen`, clears the key, text and pending
-     flag, and stops the process.
-   - **Wiring:**
-     - `onCursorChanged` hides the block unless the agent now under the cursor
-       has the same key.
-     - `onOpenedChanged` (`:1016`, the closing branch) calls `hideExplain()`.
-   - **`Process { id: explainProc; property int gen }`:**
-     - a `StdioCollector`, whose `onStreamFinished` calls
-       `root.applyExplain(text, explainProc.gen)`;
-     - `onRunningChanged`: if it stopped with no output for a current gen, show
-       "could not start herdr-sessions".
-   - **Node tests** (`tests/session-actions.cjs`; add the new functions to the
-     loaded list):
-     - local and remote commands;
-     - the toggle;
-     - app row and no row do nothing;
-     - stale gen dropped;
-     - success text, error text and bad output;
-     - closing hides it;
-     - the cursor moving to another agent hides it, and a re-sort keeping the
-       key keeps it.
+     - It refuses an app row, a missing agent, and anything failing
+       `validName` or `validPane` (`:194`, `:200`).
+     - The same key as `explainKey` calls `hideExplain()` (toggle).
+     - Otherwise it calls `hideExplain()`, then:
+       - `explainGen++`, `explainKey = key`;
+       - `explainText = "explaining…"`, `explainPending = true`;
+       - `explainRun = explainRunner.createObject(root, {gen, key, command})`
+         and `explainRun.running = true`.
 
-   → verify: `for f in tests/*.cjs; do node "$f"; done` and
-   `bash tests/qml-load.sh`.
+       The command is `[script, (--host, h), "explain", name, pane]`.
+   - **`applyExplain(text, gen, key)`:**
+     - It applies only if `gen === explainGen && key === explainKey`.
+     - Success gives `state` and, when a rule is set, ` · <rule>`. Then
+       `evidence` and `note` follow on their own lines when non-empty.
+     - `ok: false` gives `error`. Text that won't parse gives "unexpected output
+       from herdr-sessions".
+     - It sets `explainPending = false`, then calls `activeCard.showRow` for the
+       cursor row, when there is an `activeCard`.
+   - **`hideExplain()`:**
+     - `explainGen++`, then clear the key, text and pending flag;
+     - stop and destroy `explainRun` (set `running = false`, then
+       `destroy()`), and set it to `null`.
+   - **`endExplainRun(run)`:** destroy that run. Clear `explainRun` if it is
+     that run.
+   - **`syncExplain()`:** if `explainKey !== ""`, and the agent under the cursor
+     (classic, with its key) is not `explainKey`, call `hideExplain()`.
+   - **Wiring, one call each (R5):**
+     - `onCursorChanged: syncExplain()`;
+     - `syncExplain()` as the last statement of `rebuild()` (`:276`–`:315`);
+     - `hideExplain()` in the closing branch of `onOpenedChanged` (`:1016`);
+     - `hideExplain()` in `Component.onDestruction`.
+   - **Node** (`tests/session-actions.cjs`):
+     - The new functions go in the loaded list. `explainRunner` is a fake
+       `createObject` that records the runs.
+     - Cases:
+       - local and remote commands;
+       - the toggle;
+       - app row and no agent do nothing;
+       - A → B, then A's late out and exit in both orders: A is not applied, B
+         is;
+       - exit before stdout completes normally;
+       - a stop with neither is "could not start";
+       - success with a rule, success without a rule (no ` · `), an error, and
+         bad output;
+       - `syncExplain` keeps the block on a re-sort that keeps the key;
+       - `syncExplain` hides it on a same-index swap A → B (cursor unchanged);
+       - a late result for A after A → B → A is dropped (the gen moved);
+       - `hideExplain` destroys the run;
+       - a `rebuild()` with no request creates no run.
+     - **Source assertions:**
+       - `onCursorChanged` calls `syncExplain()`;
+       - `rebuild` ends with `syncExplain()`;
+       - the closing branch and `onDestruction` call `hideExplain()`;
+       - the runner's handlers pass the run's own `gen` and `key`.
+   - **Headless QML:** a new `tests/explain.qml` and `tests/explain.sh`, modelled
+     on `tests/shared-store.sh`.
+     - The stub script answers `list` with one classic session holding two
+       agents, `p1` and `p2`.
+     - It answers `explain` after a delay: `p1` sleeps 1.5 s, `p2` answers at
+       once. Every `explain` call is logged.
+     - Two real `HerdrModel`s run (a bar and a menu). The test checks:
+       - polling for 3 s with no request starts zero `explain` calls;
+       - on model A, `requestExplain` on `p1`, then the cursor to `p2` and
+         `requestExplain`: A shows `p2`'s text, and still shows it after `p1`'s
+         late answer would have arrived;
+       - model B's `explainKey` stays `""` throughout;
+       - closing A clears it.
+
+   → verify:
+
+   ```bash
+   for f in tests/*.cjs; do node "$f"; done
+   bash tests/qml-load.sh                                      # PASS, not SKIP
+   bash tests/explain.sh
+   ```
 
    Traps:
-   - The node extractor needs each function as `  function name(...) {` …
-     `\n  }` at two-space indent.
-   - Read-only `opened` follows `host.opened`. Don't write it in tests; drive it
-     the way the existing cases do.
-   - Never put `explainKey` into `HerdrStore`: this is per-surface state
-     (#30 P2).
+   - The node extractor needs `  function name(...) {` … `\n  }` at two-space
+     indent.
+   - `opened` is read-only: it follows `host.opened`. Drive it through stub host
+     objects in QML, as `shared-store.qml` does.
+   - The test `FileView`s must watch their files (`watchChanges` plus
+     `onFileChanged: reload()`). A `reload()` per tick returned stale text in
+     #30.
+   - Never put explain state into `HerdrStore`: it is per surface (#30 P2).
 
-3. **Card.** In `Card.qml`:
+3. **Card** (`Card.qml`).
    - **Key:** at `:122`, next to `t === "i"`, add `else if (t === "w")
      panel.requestExplain()`.
-   - **Agent delegate** (`agentRow`, `:481`):
+   - **`agentRow`** (`:481`):
      - Add `readonly property bool explained: panel.explainKey !== "" &&
        panel.agentKey(row.modelData, modelData.pane) === panel.explainKey`.
-     - Add a `Text { id: explainBlock }` placed under the title lines. It is
-       visible when `explained`, uses `textFormat: Text.PlainText`, wraps, and
-       has `maximumLineCount: 10`. Its colour and font are the ones the dim
-       sub-lines use, in the mono family the menu's reply uses.
-     - Add its height to the row's `height`. Keep the tint `Rectangle` the
-       height of the row without the block, so the highlight still marks the
-       row.
-     - Add the explanation to `Accessible.description` when shown.
-   - **`showRow`:** after the block appears, `showRow` (`:68`) for that row keeps
-     it in view. Call it from the model's success and error paths through
-     `activeCard`, as the cursor already does.
-   - **`tests/ui-card.cjs`:** assert:
+     - Add `readonly property real baseHeight`, which is today's height
+       expression.
+     - `height: baseHeight + (explained ? explainBlock.implicitHeight +
+       Style.space(2) : 0)`.
+     - The tint `Rectangle`: replace `anchors.fill: parent` with top, left and
+       right anchors and `height: agentRow.baseHeight`.
+     - The click `MouseArea` (`agentMouse`, `:659`): limit it to `baseHeight` in
+       the same way.
+     - `Text { id: explainBlock }`: below the title lines, `visible: explained`,
+       `textFormat: Text.PlainText`, `wrapMode: Text.Wrap`, no
+       `maximumLineCount`. It uses the dim sub-line colour and size, and the
+       mono family the menu's reply uses.
+     - `Accessible.description: explained ? panel.explainText : ""`.
+   - **`tests/ui-card.cjs` asserts:**
      - the `w` key wiring;
-     - `Text.PlainText` on `explainBlock`;
-     - the block is inside `agentRow`, and its visibility is bound to
-       `explained`.
+     - `Text.PlainText`, and no `maximumLineCount`, on `explainBlock`;
+     - `explainBlock` sits inside `agentRow`, with `visible: … explained`;
+     - the tint and `agentMouse` heights use `baseHeight`;
+     - `Accessible.description` is bound.
 
-   → verify: the node suites and `bash tests/qml-load.sh`.
+   → verify: the node suites, `bash tests/qml-load.sh`, and
+   `bash tests/explain.sh`.
 
    Traps:
-   - `Card.qml` is shared by the dropdown, the pinned card and the menu, so all
-     three get the block.
-   - The tint `Rectangle` uses `anchors.fill: parent` today. Change it to top,
-     left and right anchors with an explicit height.
+   - `Card.qml` is shared by the dropdown, the pinned card and the menu.
+   - `showRow` aligns a tall row to its top. That is fine, because the block
+     sits under the title.
 
 4. **Docs and version.**
-   - `README.md` key table, beside `i`: `w`, "why this agent is in its state
-     (herdr agent explain); press again to hide. Classic herdr agents only."
+   - `README.md`: in the key table, beside `i`, add `w`, "why this agent is in
+     its state (herdr agent explain); press again to hide. Classic herdr agents
+     only."
    - `bin/herdr-menu-keys`: the same line.
    - `manifest.json`: `1.6.0`.
 
    → verify: the full suite (Tests below).
 
-5. **Live checks** (disposable microVM, `nixarchy-desktop`, branch plugin):
-   - `w` on a classic herdr pane shows a block, or herdr's own error text for a
-     non-agent pane, in the dropdown and in the menu.
-   - `w` again hides it, and moving the cursor hides it.
-   - With demo on, `w` shows the canned blocked example. Take a screenshot of
-     it, and check the menu height stays within its budget.
-   - The shell log has no herdr warnings.
-   - A real blocked agent: only if a coding agent can run in the VM. Otherwise
-     it is recorded as **pending**, with the p620 capture in the spec as the
-     reference.
+5. **Live checks** (disposable microVM, `nixarchy-desktop`, branch plugin, with
+   the host's `hc` linked as in #30):
+   - **Demo on:**
+     - `w` in the dropdown, the pinned card and the menu shows the canned
+       blocked block;
+     - `<b>x</b>` appears literally;
+     - with text size 1.6 and a narrow card, the block wraps, is not clipped,
+       and the row's tint covers only the title lines;
+     - a click on the block does not focus anything;
+     - `w` again hides it, and so does moving the cursor;
+     - the menu height stays within its budget.
+   - **Demo off:** `w` on a herdr pane in the VM shows herdr's own answer or
+     error. The shell log has no herdr warnings.
+   - **Pending unless it can run:** a real blocked agent. The spec's p620 capture
+     was of an idle agent, so the blocked case stays pending until it is
+     observed.
 
    Record the results under Implementation notes. Stop and remove the VM.
 
@@ -227,13 +366,14 @@ tiers:
 
 ```bash
 bash tests/herdr-sessions.sh
-shellcheck bin/herdr-sessions bin/herdr-menu-keys tests/herdr-sessions.sh
+shellcheck bin/herdr-sessions bin/herdr-menu-keys tests/*.sh
 for f in tests/*.cjs; do node "$f" || exit 1; done
 bash tests/qml-load.sh
-for t in app-subscription text-scale unload shared-store; do bash tests/$t.sh; done
+for t in app-subscription text-scale unload shared-store explain; do bash tests/$t.sh; done
 ```
 
-All green, plus the step 5 live record. CI runs the first three.
+All green, plus the step 5 live record. CI runs the shell, shellcheck and node
+parts. The Quickshell runners run locally.
 
 ## Rollback
 
@@ -241,3 +381,14 @@ Revert the PR. The feature is additive: a new subcommand, new model state and a
 new key. Nothing existing changes behaviour.
 
 ## Review triage
+
+- codex plan r1: 7 findings, verdict NOT READY (model not reported; agent-mcp CLI run; worktree unchanged before and after)
+- codex plan r1 F1 [blocker] a late answer from run A could be shown under run B, because the shared process's gen is read at completion => fixed: R1, one process per run, with gen and key fixed at creation and stdout and exit gathered as in HerdrActions; node A→B with late A in both orders, and a headless two-agent test
+- codex plan r1 F2 a refresh can swap the agent at the same cursor index without firing onCursorChanged => fixed: R2, `syncExplain()` at the end of `rebuild()` and on cursor change; hiding bumps the gen; node same-index swap and A→B→A cases
+- codex plan r1 F3 capture unbounded before jq; stderr unbounded and undefined => fixed: R3, a 256 KiB stdout cap with `PIPESTATUS`, and stderr in a capped file used only for classification, never shown; cases for over-cap output and stderr noise
+- codex plan r1 F4 `jq -c` accepts empty input, two objects, or an object then junk; no type checks; dangling ` · `; unclassified exit => fixed: R4, `jq -s` with exactly one object, type checks, a null `matched_rule` shows the state alone, and a fallback message; cases for each
+- codex plan r1 F5 the unreachable case could not reach exit 255; the demo log check could miss calls; timeout tests had no outer bound => fixed: `FAKE_SSH_RC`, the demo asserts a wholly empty log, and an outer `timeout 15`
+- codex plan r1 F6 node tests do not run QML handlers => fixed: R5, thin handlers with source assertions, plus a headless `tests/explain.qml` with two real models (no poll-started runs, late A dropped, the other model untouched, close clears)
+- codex plan r1 F7 the 8 vs 10 line cap; clipping; the MouseArea over the block; layout checks => fixed: R6, no `maximumLineCount`, and the tint and click area limited to `baseHeight`; the live check covers a narrow card at 1.6, markup-looking evidence, and the pinned card and the menu
+- codex plan r1 claim: both focus paths redirect stdin => refuted by codex, confirmed by me (only ssh, `:952`); the plan now requires `</dev/null` locally and tests it
+- codex plan r1 claim: the p620 capture covers the blocked case => refuted: it was idle; the blocked case stays pending until observed
