@@ -342,6 +342,16 @@ share) can be reverted separately if only the sharing misbehaves.
   that is still waiting can blink once when the menu reopens. Classic host
   rows are not cleared and do not do this.
 
+- **Step 3 found a gap, fixed in the same commit:** a remote opening while a
+  local-only app-list was out did not set `appDirty`, because `refresh()` skips
+  an app-list already in flight. `setOpened` now marks it dirty (P5).
+- **Step 3, `unreadableCount` per model:** checked only in `shared-store.qml`,
+  with two real models. A node store context has no model to compare.
+- **Step 3, stub hosts:** `shared-store.qml` drives `opened` through stub host
+  objects, the way a surface does, because `HerdrModel.opened` is read-only.
+- **Step 3, CI:** the Quickshell runners (`shared-store.sh` included) are not in
+  CI, which has no `qs`. They run locally, like the other three.
+
 ## Review triage
 
 - codex plan r1: 7 findings (model not reported; agent-mcp CLI run)

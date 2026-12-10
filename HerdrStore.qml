@@ -81,6 +81,8 @@ Singleton {
           var old = hostPolls.objectAt(p)
           if (old && old.running) old.restartPending = true
         }
+        // A local-only app-list still out is asked again with --remote (P5).
+        if (appListProc.open && !appListProc.remote) appDirty = true
       }
       refresh()
     } else if (remoteBefore && !anyRemoteOpen) {
