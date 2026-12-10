@@ -214,6 +214,47 @@ window activation. The diagnosis must not use it.
 Revert the PR. The pin window goes back to None→OnDemand arming and `pinFromKey`, which is
 today's behaviour (a click is needed after `p`).
 
+## Implementation notes
+
+### Step 1 diagnosis (2026-12-10, microVM `pin29-…`, `nixarchy-desktop`)
+
+- **Setup:**
+  - the branch plugin plus #31's `herdr-sessions`, with temporary `PIN29`
+    logging;
+  - demo mode on;
+  - the live load checked: the bar button shows with its badge, and there is no
+    `KeyboardPanel unavailable`;
+  - omarchy-edge `20261130-745271c`.
+- **Opening the dropdown:** two ways.
+  - Keyboard summon: a temporary auto-open that calls the widget's `open()`, the
+    same path as the shell's hotkey summon.
+  - A real mouse click: `wlrctl pointer click` on the bar button. The guest has
+    no `uinput`, so `ydotool` cannot run there.
+
+  Then `wtype p` and three `Down`.
+- **Result: not reproduced, 4 runs out of 4** (2 keyboard-opened,
+  2 mouse-opened). Run 2 (mouse-opened), times in ms after `p`:
+
+  ```text
+  +0    pin.visible true, pinFromKey true
+  +0    pin.focusArmed true (OnDemand), pin.backing true
+  +2    drop.visible false (no fade-out held)
+  +28   drop.backing false, drop.Window.active false, drop.open false
+  +160  pin.activeFocusItem pinCard, pinCard.activeFocus true, pin.Window.active true
+  +1633, +2182, +2710  model.moveCursor 2, 3, 4 (each Down moved the cursor)
+  ```
+
+  The other three runs show the same order, with focus 140–200 ms after `p`.
+- **Reading:** none of H1/H2/H3 holds today. The pin window gets compositor and
+  Qt focus once the dropdown has unmapped, and keys reach the card. The #23 key
+  wiring (`pinFromKey` arms `OnDemand` at once) is what runs here. The likely
+  cause of the #23 report is the shell's dropdown at the time. Today's
+  `KeyboardPanel` drops its keyboard mode to `None` the moment `open` turns false,
+  and it unmaps within ~30 ms. This is inferred, not proven, because the older
+  shell was not re-run.
+- **Consequence:** the plan's fix branches have nothing to fix in the VM.
+  Steps 2–4 wait for the owner's decision; this is recorded as a deviation.
+
 ## Review triage
 
 - codex plan r1: 5 findings (model not reported; agent-mcp CLI run)
