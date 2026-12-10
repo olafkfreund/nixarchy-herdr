@@ -59,6 +59,9 @@ process list shows it while the prompt waits.
 **Other hosts** are polled only while the menu is open, over ssh, and a host
 that does not answer never delays the rest. Nothing is installed on them.
 
+Every bar and the menu share one collection: one `hc events` subscription and
+one poll, however many monitors you have. Each keeps its own cursor and scope.
+
 ## Keybindings
 
 ### Opening
