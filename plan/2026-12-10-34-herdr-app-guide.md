@@ -4,9 +4,10 @@ issue: 34
 spec: spec/2026-12-10-34-herdr-app-guide.md
 tiers:
   1: standard  # new parsing of untrusted app output in the shell script, regression-tested with a fake herdr-app
-  2: light     # two properties and two text lines in HerdrModel.qml, node tests exist
+  2: standard  # model lifecycle, a new refresh trigger and a new card line; tested in the node harnesses
   3: light     # tests only
   4: light     # README and manifest
+  5: standard  # live checks in a microVM plus one fixture from the real output
 reviewers:
   - codex  # plan reviewer and diff reviewer under the team policy (Claude implements, so Codex reviews the diff)
 ---
@@ -19,88 +20,135 @@ no `coders:`.
 ## Approved decisions (from the spec)
 
 - **D1 sub-agents:** keep `agent.focus --terminal <addr>` for Enter; the app
-  documents it as "Show an agent (sub-agents too)". Add a test and a live check.
+  documents it as "Show an agent (sub-agents too)". Add tests and a live check.
   Fallback only if the live check fails: `terminal.peek` for a row whose
   terminal has no pane, recorded here as a deviation.
 - **D2 config errors:** `app-list` calls `herdr-app status` (bounded 1 s, only
-  when `herdr-app ls` succeeded), normalises `.errors` (string as is; object →
-  first of `file|path|name|mod` + `: ` + `message|error`, else compact JSON;
-  control characters stripped; 120 characters each; at most 3 lines) and outputs
-  `appErrors` and `appErrorCount`. Failure of `status` → `appErrors: []`, never
-  stale, never fails `app-list`. Tooltip adds `Herdr app: <n> config error(s): <first>`.
-  Card and menu show `Herdr app config: <first> (+n more)` in the urgent colour.
-  **Not** on the badge, its colour, or the need count (owner's answer).
+  when the window is open), normalises `.errors` (string as is; object → first
+  of `file|path|name|mod` + `: ` + `message|error`, else compact JSON; control
+  characters stripped; 120 characters each; at most 3 lines) and outputs
+  `appErrors` and `appErrorCount`. Any failure of `status` → `appErrors: []`,
+  `appErrorCount: 0`; never stale, never fails `app-list`. Tooltip mentions the
+  count and the first line. Card and menu show `Herdr app config: <first> (+n more)`
+  in the urgent colour, hidden when there are none, accessible name equal to the
+  text. **Not** on the badge, its colour, or the need count (owner's answer).
 - **D3 versions:** the plugin's commands are unchanged in 0.1.21; fixtures for
   `ls` with and without `sub_agents`, `status` with and without `errors`.
 - README sentence on config errors and `ctrl-alt-shift-escape`.
 
-Plan-level decision: the card line reuses the existing `errorLine()` slot
-(`HerdrModel.qml:935`, shown by `Card.qml:266-281`, and the menu draws `Card`,
-`Menu.qml:433`). The config error is its **last** fallback, after action, list
-and app errors and before "sessions not shown", so one line still shows the
-most urgent problem. Smallest change; no new UI element.
+## Plan-level decisions (after the Codex plan review, r1)
+
+- **P1 own line, not the shared error slot.** `errorLine()` returns the first
+  of several errors (`HerdrModel.qml:935-941`), so a config error there would be
+  hidden by any other one. The card gets its own line under the existing error
+  line (`Card.qml:266-281`); the menu draws `Card` (`Menu.qml:433`), so both
+  get it.
+- **P2 a refresh trigger.** app-list runs only on hc events, actions and
+  retries (`HerdrModel.qml:313,1159-1171,1429,1440`); an app config edit is not
+  an hc event. `refresh()` (`HerdrModel.qml:216`, every 3 s while a card or the
+  menu is open, `:1275`) also calls `appRunList()` while `opened`. The badge
+  and tooltip refresh only on hc events, so the tooltip can lag until the next
+  agent change or the next open; accepted (the tooltip is not the main place).
+- **P3 only the list asks.** `status` runs in `cmd_app_list` when the target is
+  empty and the window is open, never in `app_window_status`, which
+  `app_start_window` (focus, new space) and the kill recheck
+  (`bin/herdr-sessions:1310,1385,1410`) also use.
+- **P4 failure isolation.** `$RUN_DIR/app-errors.json` is written as `[]`
+  before anything else; the normalised result goes to a temp file and replaces
+  it only after `jq -e 'type == "array"'` passes. The merge reads
+  `($errorsIn[0] // []) | if type == "array" then . else [] end`.
+- **P5 tooltip** adds one comma-joined part (`Herdr app: <n> config error(s): <first>`),
+  like the other parts, not a separate line.
 
 ## Steps
 
-1. `bin/herdr-sessions:267-280` (`app_window_status`) and `:295-359`
-   (`app_merge_jq`), `:362-391` (`cmd_app_list`):
-   - In `app_window_status`, after a valid `ls`, run
-     `bounded 1 herdr-app status` with the same byte cap and write
-     `$RUN_DIR/app-errors.json` as a JSON array of normalised lines (D2). Write
-     `[]` first, so every failure path leaves `[]`.
-   - Pass it to the merge with `--slurpfile errorsIn` and add
-     `appErrors: ($errorsIn[0][0:3])`, `appErrorCount: ($errorsIn[0] | length)`
-     to the output object.
-   - `tests/herdr-sessions.sh`: the fake `herdr-app` answers `status` from
-     `$FAKE_APP_STATUS` (default `{"errors":[]}`), with `FAKE_APP_STATUS_FAIL`
-     for timeout and failure. Cases: string errors, object errors (with and
-     without known fields), 5 errors (3 shown, count 5), no `errors` key,
-     `status` fails, `status` hangs past 1 s, window closed (no `status` call,
-     checked in `$FAKE_LOG`), control characters stripped, 200-character entry
-     capped; every case still returns the agents.
+1. `bin/herdr-sessions` `cmd_app_list` (`:362-391`) and `app_merge_jq`
+   (`:295-359`): P3 and P4 as above; output `appErrors` (at most 3) and
+   `appErrorCount`. The demo `app-list` payload (`:1439-1440`) gets
+   `"appErrors":[],"appErrorCount":0`.
+   `tests/herdr-sessions.sh`: the fake `herdr-app` dispatches `status` **before**
+   the open-window `ls` shortcut (`:161-189`), logs `app-call-status` to
+   `$FAKE_LOG`, answers from `$FAKE_APP_STATUS` (default `{"errors":[]}`) with
+   `FAKE_APP_STATUS_FAIL=fail|hang|garbage|huge`. Cases, each against a known
+   agent snapshot, asserting `.ok`, identical `sessions` and `windowOpen`:
+   string errors; object errors with and without known fields; 5 errors (3
+   shown, count 5); no `errors` key; `errors` not an array; malformed JSON;
+   oversized output; fail; hang past 1 s; control characters stripped; a
+   200-character entry capped; window open → `status` logged; window closed →
+   not logged; `app-focus`, `app-new` and the kill recheck → not logged.
    → `bash tests/herdr-sessions.sh`, `shellcheck bin/herdr-sessions`.
-   Traps: `bounded` and byte caps on every external read; the fake must not
-   answer `status` from the `ls` branch (it checks `$1` first); CI has no `rg`.
+   Traps: `bounded` and byte caps on every external read; `bounded 1` can take
+   up to 2 s (`timeout -k 1`), not a strict 1 s; CI has no `rg`.
 
-2. `HerdrModel.qml`: properties `appErrors: []`, `appErrorCount: 0`; set in
-   `applyAppList` on success (`:1226-1240`), cleared where `appSessions = []`
-   (`:1219`) and when hc is absent; left unchanged on a failed list. `errorLine()`
-   (`:935`) gets the config line as the last fallback before hidden sessions;
-   `tooltipText()` (`:945`) adds the tooltip part. Badge, `needCount` and colour
+2. `HerdrModel.qml`: properties `appErrors: []`, `appErrorCount: 0`, set in
+   `applyAppList` on success (`:1226-1240`), cleared with `appSessions = []`
+   (`:1220`, hc absent), kept on a failed list and on a stale generation.
+   `refresh()` calls `appRunList()` while `opened` (P2). New
+   `appConfigLine()` returns `Herdr app config: <first> (+n more)` or `""`;
+   `tooltipText()` (`:945`) adds the P5 part. Badge, colour and `needCount`
    untouched.
-   `tests/ui-model.cjs`: errorLine order, `(+n more)` only when count > 1,
-   tooltip text, `badgeShown` and the need count unchanged with errors present,
-   cleared on hc absent.
-   → `node tests/ui-model.cjs`, `bash tests/qml-load.sh`.
-   Traps: functions are extracted by regex in the node tests, keep the
-   `  function name(` layout; restart the shell (not `reloadPlugins`) to load
-   new QML.
+   `Card.qml`: a `Text` under the error line (`:266-281`), visible when
+   `panel.appConfigLine() !== ""`, plain text, elided, urgent colour,
+   `Accessible.name` equal to its text; `Panel.qml`/`Menu.qml` pass nothing
+   new (the card reads the model through `panel`).
+   Tests: `tests/session-actions.cjs` lifecycle (set on success, cleared by
+   the next successful empty or closed-window payload, kept on a list failure,
+   ignored on a stale generation, cleared when hc is absent; `refresh()` while
+   opened starts an app-list, closed does not); `tests/ui-model.cjs`
+   (`appConfigLine` texts, tooltip part, badge visibility, colour and count
+   unchanged with errors); `tests/ui-card.cjs` (the line's binding, colour and
+   accessible name; shown together with another error).
+   → the full node suite, `bash tests/qml-load.sh`.
+   Traps: node tests extract functions by regex, keep `  function name(`
+   layout; restart the shell (not `reloadPlugins`) to load new QML.
 
-3. Tests for D1 and D3: in `tests/herdr-sessions.sh`, an `hc` snapshot with a
-   sub-agent (a terminal with `parent` set and a status), `app-list` lists it as
-   a row with its own address, and `app-focus <sub-agent>` sends
-   `agent.focus --terminal <sub-agent>`. An `ls` fixture with `sub_agents` on a
-   terminal and one without parse the same.
-   → `bash tests/herdr-sessions.sh`.
+3. D1 and D3 tests: `tests/session-actions.cjs`, a parent agent and its
+   sub-agent in one app row, cursor on the sub-agent, `activateCursor()` → the
+   command carries the sub-agent's address, not the parent's.
+   `tests/herdr-sessions.sh`: `app-list` lists the sub-agent as a row with its
+   own address; `app-focus <sub-agent>` sends `agent.focus --terminal <sub-agent>`;
+   `ls` fixtures with and without `sub_agents` give the same rows.
+   → full suite.
 
 4. `README.md` "Desktop app (herdr-core)": config errors line and
    `ctrl-alt-shift-escape`; `manifest.json` version 1.4.0.
-   → `node tests/*.cjs` (legacy README/manifest checks).
+   → full suite (legacy README/manifest checks).
 
-5. Manager, after review: live checks in a microVM (as in #23), never on the
-   owner's own herdr-app files: invalid `keys.json` → line shown, count in
-   tooltip, badge unchanged, line gone after the fix, real entry shape added as
-   a fixture; a sub-agent started with `hc run` → Enter shows it
-   (`herdr-app shot`). Then PR, CI green, merge, nixarchy bump, deploy to p620
-   and razer with a bus announcement, nixos_config pin.
+5. Live checks in a microVM (as in #23), never on the owner's own herdr-app
+   files: invalid `keys.json` → card and menu line shown, tooltip part, badge
+   unchanged; fixed → line gone within one refresh while the menu stays open
+   (P2), without any agent action; a sub-agent started with `hc run` → Enter on
+   its row shows it (`herdr-app shot`). Add the real `status` error shape as a
+   fixture in `tests/herdr-sessions.sh` and rerun the suite **before** the diff
+   review. Then the Codex diff review, PR, CI green, merge, nixarchy bump,
+   deploy to p620 and razer with a bus announcement, nixos_config pin.
 
 ## Tests
 
-`for f in tests/*.cjs; do node "$f"; done`, `bash tests/herdr-sessions.sh`,
-`shellcheck bin/herdr-sessions bin/herdr-menu-keys`, `bash tests/qml-load.sh`:
-all pass.
+```bash
+for f in tests/*.cjs; do node "$f" || exit 1; done
+bash tests/herdr-sessions.sh
+shellcheck bin/herdr-sessions bin/herdr-menu-keys
+bash tests/qml-load.sh
+```
+
+All pass.
 
 ## Rollback
 
 Revert the merge commit in nixarchy-herdr and re-lock nixos_config at
-ef6387f (1.3.0). No data or config is written by these changes.
+ef6387f (1.3.0). Nothing is written to the owner's files by these changes.
+
+## Review triage
+
+- codex r1: 7 findings (model not reported; run through the agent-mcp CLI,
+  because this session's MCP server is stale: `bwrap: Can't mount on symlink destination /home/olafkfreund/.npmrc`)
+- codex r1 F1 [blocker] config edits never reach the UI (no hc event) => accepted: P2, step 5 checks it live
+- codex r1 F2 [blocker] errors file not failure-isolated, merge can fail and go stale => accepted: P4, step 1 cases
+- codex r1 F3 [blocker] shared error slot hides the config line; no a11y check => accepted: P1, step 2 card tests
+- codex r1 F4 status probe on focus/new/kill paths => accepted: P3, step 1 negative log cases
+- codex r1 F5 step 3 skips Enter dispatch => accepted: step 3 `activateCursor()` test
+- codex r1 F6 missed session-actions.cjs harness, badge colour, demo payload => accepted: steps 1 and 2
+- codex r1 F7 `node tests/*.cjs` wrong; step 5 untiered => accepted: loop in Tests, tier 5
+- codex r1 claim: fake dispatches `status` as `ls` => confirmed (`tests/herdr-sessions.sh:183`), fixed in step 1
+- codex r1 claim: `appSessions = []` at 1220 not 1219 => confirmed, corrected
