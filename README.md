@@ -336,7 +336,8 @@ bin/herdr-sessions demo off
 ```
 
 Every write is a no-op while it is on, so a click during a shoot cannot kill a
-real server.
+real server. Demo mode needs only `jq`, so it also works on a machine with only
+herdr-core, or with neither.
 
 ## Installing it
 
