@@ -396,6 +396,18 @@ new key. Nothing existing changes behaviour.
   Checked live on p620: an unknown pane gives "agent target w4:x9 not found",
   and an idle Claude pane gives `live_prompt_box` with evidence `❯`.
 
+- **Step 2 check:** `session-actions.cjs` passes its new explain cases;
+  `bash tests/explain.sh` passes in three phases; `qml-load` passes; the four
+  other headless tests pass.
+  - A mutation run confirms the late-answer test bites: without the gen check
+    and the `done` check, the "first run is dropped" assertion fails.
+  - `ui-model.cjs` counted three `showRow(…sessionIndex, …agentIndex)` calls.
+    `applyExplain` adds a fourth on purpose, so the count is now 4.
+  - Deviation in the headless test: hiding a run stops its process, so p1's
+    late answer never really arrives. The test waits until p1 is running
+    (400 ms), then moves the cursor. It checks that stopping the run lands
+    nothing on p2: no "could not start", no p1 text.
+
 ## Review triage
 
 - codex plan r1: 7 findings, verdict NOT READY (model not reported; agent-mcp CLI run; worktree unchanged before and after)

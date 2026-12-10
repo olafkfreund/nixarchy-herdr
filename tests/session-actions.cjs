@@ -32,7 +32,12 @@ const context = { root: { script: 'herdr-sessions' }, ownerToken: token, dismiss
                   confirmAgent: null, appSessions: [], appHostSessions: [], appMachines: [], appStale: false,
                   appErrors: [], appErrorCount: 0,
                   hcAvailable: true, blockedCount: 0, doneCount: 0, workingCount: 0,
-                  blinkTimer: { restart() {}, stop() {} }, textMissing: false };
+                  blinkTimer: { restart() {}, stop() {} }, textMissing: false,
+                  explainKey: '', explainText: '', explainPending: false, explainGen: 0, explainRun: null,
+                  explainRunner: { runs: [], createObject(parent, props) {
+                    const run = { ...props, out: '', code: 0, gotOut: false, gotExit: false, done: false,
+                                  running: false, destroyed: false, destroy() { this.destroyed = true; } };
+                    this.runs.push(run); return run; } } };
 const resetSlots = () => {
   const pair = { token, alive: true,
     action: { kind: 'action', owner: token, running: false, meta: {} },
@@ -89,7 +94,8 @@ for (const name of ['validName', 'validPane', 'run', 'openSession', 'focusAgent'
                     'applyAppList', 'appMachineState', 'appRowStale', 'appRowNotLive',
                     'appLaunch', 'confirmMessage', 'subtitleFor', 'agentNote', 'agentColor',
                     'activateCursor', 'errorLine', 'badgeColor', 'nextBackoff', 'appConfigLine',
-                    'settle', 'notify']) {
+                    'settle', 'notify', 'requestExplain', 'explainStore', 'explainStartFailed',
+                    'endExplainRun', 'applyExplain', 'hideExplain', 'syncExplain']) {
   const match = fnSource(name);
   assert.ok(match, `Missing function: ${name}`);
   vm.runInContext(match[0], context);
@@ -1139,4 +1145,99 @@ console.log('PASS: the error line order, no destroy button on app rows, the i ke
   assert.equal(store.appSubProc.running, true);
   assert.equal(store.listProc.running, true);
   console.log('PASS: the last detach stops everything; a late answer starts nothing; reattach restarts');
+}
+
+// #39: explain. One run per request; a late answer never lands on another agent.
+{
+  const runs = context.explainRunner.runs;
+  const classic = (agents, host = '') => ({ name: 's1', host, running: true, agents: agents.length,
+    agentList: agents.map((pane) => ({ pane, status: 'blocked', title: pane })) });
+  const ok = (rule, evidence) => JSON.stringify({ ok: true, agent: 'claude', state: 'blocked', rule, evidence, note: '' });
+  const out = (run, text) => context.explainStore(run, 'out', text);
+  const exit = (run, code = 0) => context.explainStore(run, 'exit', code);
+  context.opened = true;
+  context.hideExplain(); runs.length = 0;
+  context.sessions = [classic(['w1:p1', 'w1:p2'])];
+  context.cursor = 0;                       // a session with agents has a row per agent only
+  context.requestExplain();
+  assert.equal(runs.length, 1);
+  assert.deepEqual(Array.from(runs[0].command), ['herdr-sessions', 'explain', 's1', 'w1:p1']);
+  assert.equal(runs[0].running, true);
+  assert.equal(context.explainPending, true);
+  out(runs[0], ok('perm', 'Allow?')); exit(runs[0]);
+  assert.equal(context.explainText, 'blocked \u00B7 perm\nAllow?');
+  assert.equal(context.explainPending, false);
+  assert.equal(runs[0].destroyed, true);
+  context.requestExplain();                 // same agent again: hides, runs nothing
+  assert.equal(context.explainKey, '');
+  assert.equal(runs.length, 1);
+
+  // A -> B, then A answers late, in both orders: only B lands.
+  for (const order of [['out', 'exit'], ['exit', 'out']]) {
+    context.hideExplain(); runs.length = 0;
+    context.cursor = 0; context.requestExplain();
+    const a = runs[0];
+    context.cursor = 1; context.syncExplain();   // as onCursorChanged does
+    assert.equal(context.explainKey, '');
+    assert.equal(a.running, false);
+    context.requestExplain();
+    const b = runs[1];
+    for (const step of order) step === 'out' ? out(a, ok('A', 'from A')) : exit(a);
+    assert.equal(context.explainPending, true, `late A (${order}) is not applied`);
+    exit(b); out(b, ok('B', 'from B'));     // exit before output completes normally
+    assert.equal(context.explainText, 'blocked \u00B7 B\nfrom B');
+  }
+
+  // No rule: the state alone. Errors and bad output.
+  for (const [text, want] of [[ok('', ''), 'blocked'],
+                              ['{"ok":false,"error":"agent target w1:p2 not found"}', 'agent target w1:p2 not found'],
+                              ['nonsense', 'unexpected output from herdr-sessions']]) {
+    context.hideExplain(); runs.length = 0;
+    context.requestExplain(); out(runs[0], text); exit(runs[0], 0);
+    assert.equal(context.explainText, want);
+  }
+  context.hideExplain(); runs.length = 0;
+  context.requestExplain();
+  runs[0].running = false; context.explainStartFailed(runs[0]);
+  assert.equal(context.explainText, 'could not start herdr-sessions');
+
+  // Remote rows go through --host; app rows and session rows do nothing.
+  context.hideExplain(); runs.length = 0;
+  context.sessions = [classic(['w1:p1'], 'razer')];
+  context.cursor = 0; context.requestExplain();
+  assert.deepEqual(Array.from(runs[0].command), ['herdr-sessions', '--host', 'razer', 'explain', 's1', 'w1:p1']);
+  context.hideExplain(); runs.length = 0;
+  context.sessions = [classic([])];
+  context.cursor = 0; context.requestExplain();
+  context.sessions = [{ kind: 'app', name: 'sp', host: '', running: true, agentList: [{ pane: 't1', status: 'blocked' }] }];
+  context.cursor = 0; context.requestExplain();
+  assert.equal(runs.length, 0, 'session rows and app rows run nothing');
+
+  // A re-sort keeping the agent keeps the block; a same-index swap hides it,
+  // and A's late answer after A -> B -> A is dropped.
+  context.sessions = [classic(['w1:p1', 'w1:p2'])];
+  context.cursor = 0; context.requestExplain();
+  const first = runs[0];
+  context.sessions = [classic(['w1:p2', 'w1:p1'])]; context.cursor = 1; context.syncExplain();
+  assert.notEqual(context.explainKey, '', 're-sort keeps the same agent');
+  context.sessions = [classic(['w1:p3', 'w1:p2'])]; context.syncExplain();
+  assert.equal(context.explainKey, '', 'same index, other agent: hidden');
+  assert.equal(first.destroyed, true);
+  context.sessions = [classic(['w1:p1', 'w1:p2'])]; context.cursor = 0; context.requestExplain();
+  out(first, ok('stale', 'old')); exit(first);
+  assert.equal(context.explainPending, true, 'the first run is dropped even for the same key');
+  context.hideExplain();
+
+  // Wiring: each handler calls one function, and a refresh starts nothing.
+  runs.length = 0;
+  context.applyPayload('{"ok":true,"sessions":[]}', 0);
+  assert.equal(runs.length, 0);
+  assert.match(modelSource, /onCursorChanged: syncExplain\(\)/);
+  assert.match(fnSource('rebuild')[0], /syncExplain\(\)\n  \}$/);
+  assert.match(modelSource, /closeConfirm\(\)\n      hideExplain\(\)/);
+  assert.match(modelSource, /Component\.onDestruction: \{\n    hideExplain\(\)/);
+  assert.match(modelSource, /onStreamFinished: root\.explainStore\(run, "out", text\)/);
+  assert.match(modelSource, /onExited: function \(exitCode\) \{ root\.explainStore\(run, "exit", exitCode\) \}/);
+  assert.match(modelSource, /createObject\(root, \{ gen: explainGen, key: key, command: command \}\)/);
+  console.log('PASS: explain runs per request, drops late and swapped answers, and runs nothing unasked');
 }
