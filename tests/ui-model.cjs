@@ -10,6 +10,7 @@ const ctx = { root: { urgent: 'URGENT', finished: 'GREEN', working: 'AMBER', wor
               Qt: { alpha: (c, a) => `${c}@${a}` }, Number, isFinite, Math, String,
               blockedCount: 0, doneCount: 0, workingCount: 0, runningCount: 0, agentCount: 0,
               unreadableCount: 0, hcAvailable: true, appStale: false, reachable: true, errorText: '',
+              appErrors: [], appErrorCount: 0,
               textScale: 1.0, blinkTimer: { restarts: 0, stops: 0, restart() { this.restarts++; }, stop() { this.stops++; } } };
 ctx.urgent = 'URGENT'; ctx.finished = 'GREEN'; ctx.working = 'AMBER'; ctx.workingForeground = 'AMBERFG';
 ctx.foreground = 'FG';
@@ -24,7 +25,7 @@ for (const name of ['priority', 'noteLabel', 'noteColor', 'statusColor', 'badgeC
                     'setTextScale', 'textBigger', 'textSmaller', 'textReset', 'applyTextScale',
                     'agentKey', 'sessionKey', 'agentWants', 'updateAttention', 'blinking', 'agentColor',
                     'togglePin', 'moveCursor', 'rowAt', 'navRowsFor', 'rowKey', 'rebuild', 'bestRow',
-                    'attentionRank', 'agentAt']) fn(name);
+                    'attentionRank', 'agentAt', 'appConfigLine']) fn(name);
 
 // Properties are bindings in QML: evaluate the same expressions as getters.
 const prop = (name, re) => {
@@ -39,7 +40,8 @@ prop('badgeShown', /readonly property bool badgeShown: (.+)/);
 ctx.root.agentKey = ctx.agentKey; ctx.root.agentWants = ctx.agentWants;
 
 const set = (o) => Object.assign(ctx, { blockedCount: 0, doneCount: 0, workingCount: 0, runningCount: 0,
-  agentCount: 0, unreadableCount: 0, hcAvailable: true, appStale: false, reachable: true, errorText: '' }, o);
+  agentCount: 0, unreadableCount: 0, hcAvailable: true, appStale: false, reachable: true, errorText: '',
+  appErrors: [], appErrorCount: 0 }, o);
 // The badge text exactly as Panel.qml states it (U1), for the cases below.
 const badgeText = () => ctx.needCount > 0 ? String(ctx.needCount) + (ctx.appMark ? '!' : '')
   : ctx.appMark ? '!' : '';
@@ -156,6 +158,24 @@ set({ reachable: false, errorText: 'boom', agentCount: 2, blockedCount: 1 });
 assert.equal(ctx.tooltipText(), 'Herdr: boom, 2 agents, 1 waiting on you');
 set({}); assert.equal(ctx.tooltipText(), 'Herdr: no sessions');
 console.log('PASS: the tooltip lists every non-zero part and the failures');
+
+// App config errors (#34): own line and a tooltip part, never the badge.
+set({}); assert.equal(ctx.appConfigLine(), '');
+set({ appErrors: ['keys.json: bad'], appErrorCount: 1 });
+assert.equal(ctx.appConfigLine(), 'Herdr app config: keys.json: bad');
+assert.equal(ctx.tooltipText(), 'Herdr app: 1 config error: keys.json: bad');
+set({ appErrors: ['a', 'b', 'c'], appErrorCount: 5, agentCount: 1 });
+assert.equal(ctx.appConfigLine(), 'Herdr app config: a (+4 more)');
+assert.equal(ctx.tooltipText(), '1 agent, Herdr app: 5 config errors: a');
+set({ appErrors: [], appErrorCount: 2 }); assert.equal(ctx.appConfigLine(), '', 'a count without lines shows nothing');
+for (const base of [{}, { workingCount: 1, agentCount: 1 }, { blockedCount: 1, agentCount: 1 }, { doneCount: 1, agentCount: 1 }]) {
+  set(base);
+  const before = [ctx.badgeShown, ctx.needCount, ctx.badgeColor(), badgeText()];
+  set({ ...base, appErrors: ['x'], appErrorCount: 3 });
+  assert.deepEqual([ctx.badgeShown, ctx.needCount, ctx.badgeColor(), badgeText()], before,
+    `config errors leave the badge alone: ${JSON.stringify(base)}`);
+}
+console.log('PASS: app config errors give a line and a tooltip part, never a badge change');
 
 // togglePin forwards the keyboard flag
 {

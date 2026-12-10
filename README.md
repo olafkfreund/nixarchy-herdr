@@ -159,6 +159,13 @@ Agents run by the herdr desktop app (herdr-core, through `hc`) show up too.
 - **"not live"** shows on a row, and its actions are refused, when herdr-core
   cannot be reached or its machine is not connected.
 
+When the app reports a broken config file (an invalid layout, `keys.json`,
+`settings.json`, `programs.json` or mod; see `herdr-app status`), the card and
+the menu show it on its own line, and the tooltip counts it. The badge does not
+change: it is not an agent waiting on you. The app keeps the last good version
+meanwhile, and `ctrl-alt-shift-escape` in the app puts a broken layout and
+`keys.json` aside and goes back to the default layout.
+
 When a read of the app's state fails, the bar badge shows a failure mark
 instead of going quiet (never green, and not when `hc` is missing); the
 plugin retries twice before it waits for the next event. An agent in the

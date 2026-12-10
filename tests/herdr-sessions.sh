@@ -181,6 +181,17 @@ if [[ $1 == do ]]; then
   printf '{"id":"sp1"}\n'
   exit
 fi
+if [[ $1 == status ]]; then
+  printf 'app-call-status\n' >> "$FAKE_LOG"
+  case ${FAKE_APP_STATUS_FAIL-} in
+    fail) echo 'status failed' >&2; exit 1 ;;
+    hang) exec sleep 5 ;;
+    garbage) printf 'not json{\n'; exit ;;
+    huge) printf '{"errors":["x"]'; head -c 1048570 /dev/zero | tr '\0' ' '; printf '}\n'; exit ;;
+  esac
+  printf '%s\n' "$FAKE_APP_STATUS"
+  exit
+fi
 if [[ -e $FAKE_APP_OPEN ]]; then printf '%s\n' "$FAKE_APP_LS"; exit; fi
 case ${FAKE_APP_LS_FAIL-} in
   refused) echo 'Connection refused' >&2; exit 1 ;;
@@ -190,7 +201,9 @@ printf '%s\n' "$FAKE_APP_LS"
 FAKE
 cat > "$tmp/bin/pgrep" <<'FAKE'
 #!/bin/bash
-if [[ $1 == -x && ${2-} == herdr-app ]]; then
+if [[ $1 == -x && ${2-} == *herdr-app* ]]; then
+  # The process name the app runs under: plain, or a Nix wrapper's.
+  grep -Exq -- "$2" <<< "${FAKE_APP_COMM:-herdr-app}" || exit 1
   [[ -z ${FAKE_APP_PIDS-} ]] || printf '%s\n' "$FAKE_APP_PIDS"
   [[ ! -f $FAKE_APP_PID_FILE ]] || cat "$FAKE_APP_PID_FILE"
 else exec "$FAKE_REAL_PGREP" "$@"; fi
@@ -266,12 +279,13 @@ reset() {
     FAKE_HC_SEND_OUT FAKE_HC_SEND_RC FAKE_HC_SEND_SLEEP FAKE_HC_READ_OUT FAKE_HC_READ_RC \
     FAKE_HC_INTERRUPT_OUT FAKE_HC_INTERRUPT_RC FAKE_HC_KILL_OUT FAKE_HC_KILL_RC \
     FAKE_APP_DO_ERROR FAKE_APP_DO_ERROR_ONCE FAKE_APP_PIDS \
-    FAKE_HC_IDLE FAKE_HC_READ_SLEEP FAKE_CLIENTS_FAIL
+    FAKE_HC_IDLE FAKE_HC_READ_SLEEP FAKE_CLIENTS_FAIL FAKE_APP_STATUS_FAIL FAKE_APP_COMM
   mkdir -p "$HOME/.config/herdr-app"
   rm -f -- "$HOME/.config/herdr-app/view.json"
   export FAKE_HC_SNAPSHOT='{"seq":1,"terminals":[]}'
   export FAKE_HC_MACHINES='{"machines":[]}'
   export FAKE_APP_LS='{"spaces":[]}'
+  export FAKE_APP_STATUS='{"errors":[]}'
   export FAKE_HC_SEND_OUT='{"started":true,"status":"working","turn":1,"wait":{"reason":"status","ended":true,"status":"idle","exit_code":0}}'
   export FAKE_HC_READ_OUT='screen'
   export FAKE_HC_INTERRUPT_OUT='{"key":"t1","outcome":"stopped"}'
@@ -1146,6 +1160,19 @@ check "75 started window survives cleanup" test -f "$FAKE_APP_PID_FILE" &&
 check "75 focused by address" grep -Eq "dispatch hl.dsp.focus\(\{ window = 'address:0x99' \}\)" "$FAKE_LOG"
 check "75 app focus call" grep -Eq '^app-call agent.focus$' "$FAKE_LOG"
 
+# A Nix-wrapped app runs as .herdr-app-wrap (#34, seen on p620 and in the VM):
+# the window is still found and raised, not reported missing.
+reset
+FAKE_APP_LS_FAIL=refused FAKE_APP_COMM=.herdr-app-wrap
+export FAKE_APP_LS_FAIL FAKE_APP_COMM
+out=$("$script" app-focus t1)
+check "75 wrapped app: focus succeeds" jq -e '.ok == true' <<<"$out" || printf '  got: %s\n' "$out"
+check "75 wrapped app: raised by address" grep -Eq "dispatch hl.dsp.focus\(\{ window = 'address:0x99' \}\)" "$FAKE_LOG"
+FAKE_APP_COMM=other-app
+out=$("$script" app-focus t1)
+stop_bg
+check "75 another program is not the window" jq -e '.ok == false' <<<"$out"
+
 reset
 FAKE_APP_LS_FAIL=refused FAKE_APP_DO_ERROR_ONCE='Connection refused'
 export FAKE_APP_LS_FAIL FAKE_APP_DO_ERROR_ONCE
@@ -1299,5 +1326,119 @@ reset
 long=$(jq -nr '[range(400) | "t\(.)"] | join(",")')
 out=$("$script" app-kill t1 "$long")
 check "87 cascade key of 400 addresses is accepted" jq -e '.error != "not a cascade key"' <<<"$out"
+
+# App config errors from `herdr-app status` (#34). Each case keeps the agents.
+app_errors_case() {
+  local name=$1 want=$2 out
+  out=$("$script" app-list)
+  check "$name" jq -e --argjson base "$base_sessions" "
+    .ok == true and .windowOpen == true and .sessions == \$base and ($want)" <<<"$out" ||
+    printf '  got: %.400s\n' "$out"
+}
+reset
+export FAKE_HC_SNAPSHOT='{"seq":1,"terminals":[{"address":"t2","state":"live","status":{"state":"working","kind":null},"parent":null,"die_with_parent":false,"labels":{"herdr.space":"sp1","where":"api / 1"},"title":"agent","argv":[],"status_ms":5}]}'
+base_sessions=$("$script" app-list | jq -c .sessions)
+check "88 baseline has the agent" jq -e 'length == 1 and .[0].agentList[0].pane == "t2"' <<<"$base_sessions"
+check "88 status asked while the window is open" grep -q '^app-call-status' "$FAKE_LOG"
+FAKE_APP_STATUS='{"errors":["keys.json: expected a key"]}' \
+  app_errors_case "89 string error" '.appErrors == ["keys.json: expected a key"] and .appErrorCount == 1'
+FAKE_APP_STATUS='{"errors":[{"file":"layouts/main.json","message":"unexpected }"},{"weird":1},{"mod":"pr-board"},{"error":"boom"}]}' \
+  app_errors_case "90 object errors, 3 shown" \
+  '.appErrors == ["layouts/main.json: unexpected }","{\"weird\":1}","pr-board"] and .appErrorCount == 4'
+FAKE_APP_STATUS='{"errors":["a","b","c","d","e"]}' \
+  app_errors_case "91 five errors" '.appErrors == ["a","b","c"] and .appErrorCount == 5'
+FAKE_APP_STATUS='{"layout":"main"}' app_errors_case "92 no errors key" '.appErrors == [] and .appErrorCount == 0'
+FAKE_APP_STATUS='{"errors":"keys.json"}' app_errors_case "93 errors not an array" '.appErrors == [] and .appErrorCount == 0'
+FAKE_APP_STATUS='["x"]' app_errors_case "94 status not an object" '.appErrors == [] and .appErrorCount == 0'
+for mode in garbage huge fail hang; do
+  start=$SECONDS
+  FAKE_APP_STATUS_FAIL=$mode app_errors_case "95 status $mode" '.appErrors == [] and .appErrorCount == 0'
+  check "95 status $mode is bounded" test $((SECONDS - start)) -le 4
+done
+long=$(printf 'x%.0s' {1..200})
+FAKE_APP_STATUS=$(jq -cn --arg l "$long" '{errors:["bad\u0007file\nnext", $l]}') \
+  app_errors_case "96 control characters and length" \
+  '.appErrors[0] == "bad file next" and (.appErrors[1] | length) == 120'
+# The shape herdr-app 0.1.18 really gives for a broken keys.json (#34 microVM).
+FAKE_APP_STATUS='{"layout":"main","errors":["keys.json was not applied: key must be a string at line 1 column 3\n"]}' \
+  app_errors_case "96 real 0.1.18 keys.json error" \
+  '.appErrors == ["keys.json was not applied: key must be a string at line 1 column 3"] and .appErrorCount == 1'
+FAKE_APP_STATUS='{"errors":["a"]}{"errors":["b"]}' \
+  app_errors_case "96 two JSON documents are refused" '.appErrors == [] and .appErrorCount == 0'
+start=$SECONDS
+FAKE_APP_STATUS=$(jq -cn '{errors: [("x" + (" " * 30000) + "y"), "b", "c", "d"]}') \
+  app_errors_case "96 a huge entry stays cheap" \
+  '(.appErrors[0] | length) <= 120 and (.appErrors[0] | startswith("x")) and .appErrorCount == 4'
+check "96 a huge entry is quick" test $((SECONDS - start)) -le 3
+reset
+FAKE_APP_LS_FAIL=refused
+export FAKE_APP_LS_FAIL FAKE_APP_STATUS='{"errors":["x"]}'
+out=$("$script" app-list)
+check "97 window closed: no errors" jq -e '.ok and .windowOpen == false and .appErrors == [] and .appErrorCount == 0' <<<"$out"
+check "97 window closed: status not asked" test -z "$(grep '^app-call-status' "$FAKE_LOG")"
+reset
+export FAKE_APP_STATUS='{"errors":["x"]}'
+"$script" app-new alpha /tmp '' >/dev/null 2>&1 || true
+"$script" app-kill t1 t2 >/dev/null 2>&1 || true
+"$script" app-focus t1 >/dev/null 2>&1 || true
+stop_bg
+check "98 focus, new and kill never ask status" test -z "$(grep '^app-call-status' "$FAKE_LOG")"
+"$script" demo on >/dev/null
+out=$("$script" app-list)
+check "99 demo has empty errors" jq -e '.appErrors == [] and .appErrorCount == 0' <<<"$out"
+"$script" demo off >/dev/null
+
+# Sub-agents (#34, D1): a terminal started by an agent is its own row and
+# Enter sends agent.focus with its own address, which the app documents as
+# "Show an agent (sub-agents too)". Same rows with and without `sub_agents`
+# in herdr-app ls (D3, 0.1.18 and 0.1.21 shapes).
+reset
+export FAKE_HC_SNAPSHOT='{"seq":1,"terminals":[{"address":"t2","state":"live","status":{"state":"working","kind":null},"parent":null,"die_with_parent":false,"labels":{"herdr.space":"sp1","where":"api / 1"},"title":"lead","argv":[],"status_ms":5},{"address":"t9","state":"live","status":{"state":"blocked","kind":"question"},"parent":"t2","die_with_parent":true,"labels":{},"title":"helper","argv":[],"status_ms":6}]}'
+export FAKE_APP_LS='{"spaces":[{"id":"sp1","name":"api","machine":null,"tabs":[{"id":"tb1","name":"1","terminals":[{"terminal":"t2","pane":"p1","status":"working"}]}]}]}'
+plain=$("$script" app-list | jq -c .sessions)
+check "100 sub-agent is its own row" jq -e '
+  [.[].agentList[] | {pane, status}] == [{"pane":"t2","status":"working"},{"pane":"t9","status":"blocked"}]' <<<"$plain" ||
+  printf '  got: %.400s\n' "$plain"
+FAKE_APP_LS='{"spaces":[{"id":"sp1","name":"api","machine":null,"tabs":[{"id":"tb1","name":"1","terminals":[{"terminal":"t2","pane":"p1","status":"working","app":"claude","name":"lead","sub_agents":["t9"]}]}]}]}'
+with_sub=$("$script" app-list | jq -c .sessions)
+check "100 sub_agents in ls changes no row" test "$with_sub" = "$plain"
+reset
+FAKE_APP_LS_FAIL=refused
+export FAKE_APP_LS_FAIL
+out=$("$script" app-focus t9)
+stop_bg
+check "100 sub-agent focus" jq -e '.ok == true' <<<"$out"
+mapfile -d '' -t app_args < "$FAKE_APP_ARGS.agent.focus"
+check "100 sub-agent focused by its own address" test "${app_args[*]}" = 'do agent.focus --terminal t9'
+# When ls lists it only as a sub-agent (no pane), the app's agent.focus shows
+# nothing, so the row is peeked at, like the app's own sidebar does.
+reset
+export FAKE_APP_LS='{"spaces":[{"id":"sp1","name":"api","machine":null,"tabs":[{"id":"tb1","name":"1","terminals":[{"terminal":"t2","pane":"p1","status":"working","app":null,"name":null,"sub_agents":["t9"]}]}]}]}'
+fake_client herdr-app window
+fake_windows "${bg[-1]}" 1
+FAKE_APP_PIDS=${bg[-1]}
+export FAKE_APP_PIDS
+out=$("$script" app-focus t9)
+check "101 paneless sub-agent is peeked at" jq -e '.ok == true' <<<"$out" || printf '  got: %s\n' "$out"
+mapfile -d '' -t app_args < "$FAKE_APP_ARGS.terminal.peek"
+check "101 peek by its own address" test "${app_args[*]}" = 'do terminal.peek --terminal t9'
+out=$("$script" app-focus t2)
+mapfile -d '' -t app_args < "$FAKE_APP_ARGS.agent.focus"
+check "101 an agent with a pane keeps agent.focus" test "${app_args[*]}" = 'do agent.focus --terminal t2'
+FAKE_APP_LS='{"spaces":[{"id":"sp1","machine":null,"tabs":[{"terminals":[{"terminal":"t9","pane":"p9","sub_agents":[]},{"terminal":"t2","pane":"p1","sub_agents":["t9"]}]}]}]}'
+rm -f -- "$FAKE_APP_ARGS".*
+out=$("$script" app-focus t9)
+check "101 a sub-agent with its own pane keeps agent.focus" test -e "$FAKE_APP_ARGS.agent.focus" -a ! -e "$FAKE_APP_ARGS.terminal.peek"
+# Another machine's terminals are named within their space's machine: razer's
+# t9 is razer/t9, never this machine's t9.
+FAKE_APP_LS='{"spaces":[{"id":"sp2","machine":"razer","tabs":[{"terminals":[{"terminal":"t2","pane":"p1","sub_agents":["t9"]}]}]}]}'
+rm -f -- "$FAKE_APP_ARGS".*
+"$script" app-focus t9 >/dev/null
+check "101 local t9 is not razer's sub-agent" test -e "$FAKE_APP_ARGS.agent.focus" -a ! -e "$FAKE_APP_ARGS.terminal.peek"
+rm -f -- "$FAKE_APP_ARGS".*
+"$script" app-focus razer/t9 >/dev/null
+mapfile -d '' -t app_args < "$FAKE_APP_ARGS.terminal.peek"
+check "101 razer's sub-agent is peeked at" test "${app_args[*]}" = 'do terminal.peek --terminal razer/t9'
+stop_bg
 
 exit "$failed"
