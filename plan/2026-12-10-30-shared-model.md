@@ -73,7 +73,7 @@ the 1,500-line model. It stays with the manager, who already holds that context.
 ## Steps
 
 1. **Move (no logic change).** New file `HerdrCollector.qml`
-   (`QtObject`-rooted `Item`, `visible: false`). Move these from `HerdrModel.qml`:
+   (rooted in an `Item` with `visible: false`, as `HerdrModel` is, so it can hold `Process` and `Timer` children). Move these from `HerdrModel.qml`:
    - **properties** (lines 80–195, collection only):
      - `localSessions`, `hostNames`, `hostSessions`, `hostState`;
      - `reachable`, `errorText`, `hiddenSessions`, `unreadableCount`, `pollGen`;
