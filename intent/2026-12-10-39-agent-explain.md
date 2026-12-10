@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 39
 author: olafkfreund
 ---
@@ -73,6 +73,8 @@ The plugin never calls it. It uses only `session list`, `api snapshot`,
   older herdr lacks `explain`, the plugin says so instead of failing.
 
 ## Open questions
+
+Answered at approval (2026-12-10): the proposed answers below were accepted.
 
 1. **How to ask.** Options:
    - a key on the agent row;
