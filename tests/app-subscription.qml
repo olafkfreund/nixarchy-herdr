@@ -20,9 +20,12 @@ ShellRoot {
   HerdrModel {
     id: m
     remote: false
-    appCoalesceMs: 100
-    appWatchdogMs: 1500
-    appBackoffMs: 200
+    // The tuning lives on the shared store (#30); set before the first event.
+    Component.onCompleted: {
+      HerdrStore.appCoalesceMs = 100
+      HerdrStore.appWatchdogMs = 1500
+      HerdrStore.appBackoffMs = 200
+    }
   }
 
   FileView { id: runLog; path: shell.dir + "/app-list-runs"; blockLoading: true; printErrors: false }
@@ -41,9 +44,9 @@ ShellRoot {
   }
 
   Component.onCompleted: {
-    m.appStale = true
+    HerdrStore.appStale = true
     if (count(runLog) !== 0 || !m.appMark || !m.badgeShown) fail("stale before the first snapshot must show")
-    m.appStale = false
+    HerdrStore.appStale = false
   }
 
   function tick() {

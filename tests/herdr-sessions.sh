@@ -1441,4 +1441,38 @@ mapfile -d '' -t app_args < "$FAKE_APP_ARGS.terminal.peek"
 check "101 razer's sub-agent is peeked at" test "${app_args[*]}" = 'do terminal.peek --terminal razer/t9'
 stop_bg
 
+# Case 102: demo mode on a machine with only herdr-core, and with neither.
+reset
+coreutils=$(dirname "$(readlink -f "$(command -v chmod)")")
+mkdir -p "$tmp/hc-only"
+ln -sf "$(command -v jq)" "$tmp/hc-only/jq"
+ln -sf "$tmp/bin/hc" "$tmp/hc-only/hc"
+check "102 coreutils holds no herdr or hc" test ! -e "$coreutils/herdr" -a ! -e "$coreutils/hc"
+hc_only=("env" "PATH=$tmp/hc-only:$coreutils" "$script")
+out=$("${hc_only[@]}" demo on)
+check "102 demo on with only hc" jq -e '.ok == true and .demo == true' <<<"$out"
+out=$("${hc_only[@]}" list)
+check "102 demo list with only hc" jq -e '(.sessions | length) == 4 and .sessions[0].name == "default"' <<<"$out"
+out=$("${hc_only[@]}" app-list)
+check "102 demo app list with only hc" jq -e '.sessions[0].kind == "app"' <<<"$out"
+for args in "focus default w1:p1" "open default" "app-focus t1"; do
+  # shellcheck disable=SC2086 # split on purpose
+  out=$("${hc_only[@]}" $args)
+  check "102 demo $args is a no-op" jq -e '.ok == true' <<<"$out"
+done
+out=$("${hc_only[@]}" --host razer kill default)
+check "102 demo remote kill is a no-op" jq -e '.ok == true' <<<"$out"
+check "102 demo called no hc" test -z "$(grep -E '^hc-call ' "$FAKE_LOG")"
+out=$("${hc_only[@]}" demo off)
+check "102 demo off with only hc" jq -e '.ok == true and .demo == false' <<<"$out"
+out=$("${hc_only[@]}" focus default w1:p1)
+check "102 checks return after demo off" jq -e '.error == "herdr is not installed"' <<<"$out"
+neither=("env" "PATH=$tmp/only-jq:$coreutils" "$script")
+out=$("${neither[@]}" demo on)
+check "102 demo on with neither" jq -e '.demo == true' <<<"$out"
+out=$("${neither[@]}" app-list)
+check "102 demo app list with neither" jq -e '.sessions[0].kind == "app"' <<<"$out"
+out=$("${neither[@]}" demo off)
+check "102 demo off with neither" jq -e '.demo == false' <<<"$out"
+
 exit "$failed"

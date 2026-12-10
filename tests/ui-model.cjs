@@ -4,7 +4,19 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(`${__dirname}/../HerdrModel.qml`, 'utf8');
+const modelSource = fs.readFileSync(`${__dirname}/../HerdrModel.qml`, 'utf8');
+const collectorSource = fs.readFileSync(`${__dirname}/../HerdrStore.qml`, 'utf8');
+// Collection lives in HerdrStore.qml; the model forwards to it in one line.
+// A function is taken from the file holding its body, never from a forwarder.
+const source = modelSource + '\n' + collectorSource;
+const fnSource = (name) => {
+  for (const src of [collectorSource, modelSource]) {
+    const m = src.match(new RegExp('  function ' + name + '\\([^)]*\\) \\{\\n[^]*?\\n  \\}'))
+      || src.match(new RegExp('  function ' + name + '\\([^)]*\\) \\{(?! return HerdrStore\\.)[^\\n]*\\}'));
+    if (m) return m;
+  }
+  return null;
+};
 const ctx = { root: { urgent: 'URGENT', finished: 'GREEN', working: 'AMBER', workingForeground: 'AMBERFG',
                       foreground: 'FG' },
               Qt: { alpha: (c, a) => `${c}@${a}` }, Number, isFinite, Math, String,
@@ -14,10 +26,11 @@ const ctx = { root: { urgent: 'URGENT', finished: 'GREEN', working: 'AMBER', wor
               textScale: 1.0, blinkTimer: { restarts: 0, stops: 0, restart() { this.restarts++; }, stop() { this.stops++; } } };
 ctx.urgent = 'URGENT'; ctx.finished = 'GREEN'; ctx.working = 'AMBER'; ctx.workingForeground = 'AMBERFG';
 ctx.foreground = 'FG';
+ctx.HerdrStore = ctx;  // one context plays the model and the shared store (#30)
 vm.createContext(ctx);
 
 const fn = (name) => {
-  const match = source.match(new RegExp('  function ' + name + '\\([^]*?\\n  \\}'));
+  const match = fnSource(name);
   assert.ok(match, `Missing function: ${name}`);
   vm.runInContext(match[0], ctx);
 };
@@ -223,7 +236,9 @@ console.log('PASS: no column cursor, no Qt.darker, ConfirmOverlay exists');
     vm.runInContext(src.match(new RegExp('  function ' + n + '\\([^]*?\\n  \\}'))[0], ctx);
   ctx.textFileLoaded(null);
   assert.equal(ctx.textMissing, true, 'a failed load marks the file missing');
-  assert.match(src, /function applyPayload\(text, code\) \{\n    if \(textMissing\) textFileChanged\(\)/, 'each poll re-reads a missing file');
+  const coll = fs.readFileSync(`${__dirname}/../HerdrStore.qml`, 'utf8');
+  assert.match(coll, /function applyPayload\(text, code\) \{\n    listCompleted\(\)/, 'every local list completion signals first');
+  assert.match(src, /function onListCompleted\(\) \{ if \(root\.textMissing\) root\.textFileChanged\(\) \}/, 'each poll re-reads a missing file');
   ctx.textFileLoaded('1.2');
   assert.equal(ctx.textMissing, false, 'a good load clears it');
   console.log('PASS: a missing size file is re-read on each poll');

@@ -1,1 +1,2 @@
 singleton HerdrActions 1.0 HerdrActions.qml
+singleton HerdrStore 1.0 HerdrStore.qml
