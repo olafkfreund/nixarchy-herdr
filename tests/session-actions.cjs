@@ -18,6 +18,7 @@ const context = { root: { script: 'herdr-sessions' }, ownerToken: token, dismiss
                   sessions: [], hostState: { razer: 'ok', p620: 'ok' }, actionError: '',
                   settleTimer: { restart() {} }, actionFinished() {},
                   confirmAgent: null, appSessions: [], appHostSessions: [], appMachines: [], appStale: false,
+                  appErrors: [], appErrorCount: 0,
                   hcAvailable: true, blockedCount: 0, doneCount: 0, workingCount: 0,
                   blinkTimer: { restart() {}, stop() {} }, textMissing: false };
 const resetSlots = () => {
@@ -65,7 +66,7 @@ for (const name of ['validName', 'validPane', 'run', 'openSession', 'focusAgent'
                     'appRunList', 'appSubDown', 'appSubExited', 'appSubStartFailed',
                     'applyAppList', 'appMachineState', 'appRowStale', 'appRowNotLive',
                     'appLaunch', 'confirmMessage', 'subtitleFor', 'agentNote', 'agentColor',
-                    'activateCursor', 'errorLine', 'badgeColor', 'nextBackoff']) {
+                    'activateCursor', 'errorLine', 'badgeColor', 'nextBackoff', 'appConfigLine']) {
   const match = source.match(new RegExp('  function ' + name + '\\([^]*?\\n  \\}'));
   assert.ok(match, `Missing function: ${name}`);
   vm.runInContext(match[0], context);
@@ -527,7 +528,8 @@ console.log('PASS: a done-only list polls every 20 s');
     fresh();
     Object.assign(context, {
       hcAvailable: true, appStale: false, appDirty: false, appSubLive: false, appError: '',
-      appSessions: [], appHostSessions: [], appMachines: [], appBackoffMs: 2000, appBackoffCur: 0,
+      appSessions: [], appHostSessions: [], appMachines: [], appErrors: [], appErrorCount: 0,
+      appBackoffMs: 2000, appBackoffCur: 0,
       appGen: 0, appListRetries: 0, appCoalesce: timer(), appWatchdog: timer(), appBackoff: timer(), appRetry: timer(),
       appSubProc: { running: false, launched: false, exited: false },
       appListProc: { running: false, open: false, kind: 'applist' },
@@ -539,7 +541,7 @@ console.log('PASS: a done-only list polls every 20 s');
     Object.assign(context.root, { urgent: 'URGENT' });
     context.urgent = 'URGENT';
   };
-  const listOut = (rows, machines = []) => JSON.stringify({ ok: true, error: '', sessions: rows, machines });
+  const listOut = (rows, machines = [], extra = {}) => JSON.stringify({ ok: true, error: '', sessions: rows, machines, ...extra });
   const app = (spaceId, host, ...addrs) => ({ kind: 'app', name: 'space ' + spaceId, host, spaceId, running: true,
     readable: true, agents: addrs.length, projects: [],
     agentList: addrs.map((a) => ({ title: 't' + a, status: 'idle', kind: null, pane: a, tab: '',
@@ -651,6 +653,54 @@ console.log('PASS: a done-only list polls every 20 s');
   assert.equal(context.appHostSessions.length, 0);
   assert.equal(context.sessions.filter((x) => x.kind === 'app').length, 1);
   console.log('PASS: the four sources merge, the bar gets no remote rows, keys differ, the cursor follows');
+
+  // App config errors (#34): set by a good list, kept by a failed or stale
+  // one, cleared by a good list without them and when hc is absent.
+  appFresh();
+  const listWith = (extra, code = 0, gen = context.appGen) => {
+    context.appListProc.running = false;
+    context.appListProc.gen = gen;
+    finish(context.appListProc, extra === null ? 'not json' : listOut([], [], extra), code);
+  };
+  listWith({ appErrors: ['keys.json: bad', 5], appErrorCount: 2 });
+  assert.deepEqual(Array.from(context.appErrors), ['keys.json: bad'], 'only strings are kept');
+  assert.equal(context.appErrorCount, 2);
+  assert.equal(context.appConfigLine(), 'Herdr app config: keys.json: bad (+1 more)');
+  listWith(null, 1);
+  assert.equal(context.appErrorCount, 2, 'a failed list keeps the errors');
+  listWith({ appErrors: [], appErrorCount: 0 }, 0, context.appGen + 1);
+  assert.equal(context.appErrorCount, 2, 'a stale answer changes nothing');
+  listWith({});
+  assert.equal(context.appErrorCount, 0, 'a good list without errors clears them');
+  assert.deepEqual(Array.from(context.appErrors), []);
+  listWith({ appErrors: ['x'], appErrorCount: 'many' });
+  assert.equal(context.appErrorCount, 1, 'a non-numeric count falls back to the lines');
+  context.appSubStartFailed();
+  assert.equal(context.appErrorCount, 0, 'no hc clears them');
+  assert.deepEqual(Array.from(context.appErrors), []);
+
+  // An open surface asks the app list on the poll; a closed one does not, and
+  // a running list is never queued behind.
+  appFresh();
+  Object.assign(context, { remote: false, listProc: { running: true, open: true } });
+  context.opened = true;
+  context.appListProc.command = null;
+  context.refresh();
+  assert.deepEqual(Array.from(context.appListProc.command), ['herdr-sessions', 'app-list']);
+  context.appListProc.command = null;
+  context.refresh();
+  assert.equal(context.appListProc.command, null, 'a running list is not asked again');
+  assert.equal(context.appDirty, false, 'nor queued');
+  Object.assign(context.appListProc, { running: false, open: false });
+  context.opened = false;
+  context.refresh();
+  assert.equal(context.appListProc.command, null, 'a closed surface waits for hc events');
+  context.hcAvailable = false;
+  context.opened = true;
+  context.refresh();
+  assert.equal(context.appListProc.command, null, 'no hc, no app list');
+  context.remote = true;
+  console.log('PASS: app config errors follow the list; an open surface polls the app list');
 
   // Dispatch by kind
   appFresh();

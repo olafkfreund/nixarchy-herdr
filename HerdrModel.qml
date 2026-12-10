@@ -147,6 +147,10 @@ Item {
   property bool appDirty: false
   property bool appSubLive: false
   property string appError: ""
+  // `herdr-app status` errors (invalid layout, keys, settings or mod files):
+  // shown on their own card line and in the tooltip, never on the badge.
+  property var appErrors: []
+  property int appErrorCount: 0
   property var appSessions: []
   property var appHostSessions: []
   property var appMachines: []
@@ -219,6 +223,9 @@ Item {
       listProc.open = true
       listProc.running = true
     }
+    // An edit to the app's own files is not an hc event, so an open surface
+    // asks the app list on the poll too; it never queues behind a running one.
+    if (opened && !appListProc.running && !appListProc.open) appRunList()
     // Other machines are asked only while the menu is open. The settle timer
     // after an action lands here too, and would otherwise start an ssh per
     // host behind a closed menu.
@@ -940,6 +947,12 @@ Item {
     return hiddenSessions > 0 ? hiddenSessions + " sessions not shown" : ""
   }
 
+  function appConfigLine() {
+    if (appErrorCount <= 0 || appErrors.length === 0) return ""
+    var more = appErrorCount - 1
+    return "Herdr app config: " + appErrors[0] + (more > 0 ? " (+" + more + " more)" : "")
+  }
+
   // Every part that is not zero, and the failures: the classic list failing
   // is said next to the app counts, which stay true while it fails.
   function tooltipText() {
@@ -952,6 +965,8 @@ Item {
     if (workingCount > 0) parts.push(workingCount + " working")
     if (unreadableCount > 0) parts.push(unreadableCount + " unreadable")
     if (appStale) parts.push("herdr-core not reachable")
+    if (appErrorCount > 0 && appErrors.length > 0)
+      parts.push("Herdr app: " + appErrorCount + (appErrorCount === 1 ? " config error: " : " config errors: ") + appErrors[0])
     if (parts.length === 0) return "Herdr: no sessions"
     return reachable ? parts.join(", ") : "Herdr: " + parts.join(", ")
   }
@@ -1218,6 +1233,8 @@ Item {
     appRetry.stop()
     appStale = false
     appSessions = []
+    appErrors = []
+    appErrorCount = 0
     appHostSessions = []
     appMachines = []
     rebuild()
@@ -1233,6 +1250,10 @@ Item {
       appSessions = rows.filter(function (r) { return !r.host })
       appHostSessions = remote ? rows.filter(function (r) { return r.host }) : []
       appMachines = data.machines || []
+      appErrors = Array.isArray(data.appErrors)
+        ? data.appErrors.filter(function (e) { return typeof e === "string" }) : []
+      appErrorCount = typeof data.appErrorCount === "number" ? Math.max(data.appErrorCount, appErrors.length)
+        : appErrors.length
       appError = ""
       if (appSubLive) appStale = false
       appListRetries = 0

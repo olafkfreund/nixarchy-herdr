@@ -89,4 +89,17 @@ assert.ok(/panel\.togglePin\(false\)/.test(source));
 assert.ok(/n new · a ask · i stop · x end · ± size · \? keys/.test(source));
 assert.ok(/o open · i stop · x end · ± size · \? keys/.test(source));
 assert.ok(/No herdr sessions\. Press n to start one\./.test(source));
+// App config line (#34): its own box, independent of the error line, urgent,
+// plain text, named for assistive tech, and counted in the chrome.
+const configBox = source.match(/id: configBox[^]*?\n    \}/);
+assert.ok(configBox, 'configBox exists');
+assert.match(configBox[0], /visible: panel\.appConfigLine\(\) !== ""/);
+assert.match(configBox[0], /text: panel\.appConfigLine\(\)/);
+assert.match(configBox[0], /textFormat: Text\.PlainText/);
+assert.match(configBox[0], /color: panel\.urgent/);
+assert.match(configBox[0], /Accessible\.name: text/);
+assert.doesNotMatch(configBox[0], /errorLine/, 'not tied to the shared error line');
+assert.match(source, /if \(configBox\.visible\) \{ count \+= 1; height \+= configBox\.height \}/);
+assert.ok(source.indexOf('id: staleBox') < source.indexOf('id: configBox') &&
+  source.indexOf('id: configBox') < source.indexOf('id: list'), 'under the error line, above the list');
 console.log('ui-card ok');

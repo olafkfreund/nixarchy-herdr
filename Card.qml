@@ -47,6 +47,7 @@ PanelKeyCatcher {
     var count = 3
     var height = headerRow.height + rule.height + footer.height
     if (staleBox.visible) { count += 1; height += staleBox.height }
+    if (configBox.visible) { count += 1; height += configBox.height }
     if (emptyBox.visible) { count += 1; height += emptyBox.height }
     return height + content.spacing * count
   }
@@ -278,6 +279,28 @@ PanelKeyCatcher {
         font.family: panel.fontFamily
         font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
         color: panel.urgent
+      }
+    }
+
+    // Its own line, so another error never hides a broken app config file.
+    Item {
+      id: configBox
+      width: parent.width
+      height: configBox.visible ? configWarning.implicitHeight + Style.space(6) : 0
+      visible: panel.appConfigLine() !== ""
+
+      Text {
+        id: configWarning
+        anchors.verticalCenter: parent.verticalCenter
+        width: parent.width
+        text: panel.appConfigLine()
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        font.family: panel.fontFamily
+        font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
+        color: panel.urgent
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
       }
     }
 
