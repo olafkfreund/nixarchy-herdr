@@ -188,3 +188,9 @@ ef6387f (1.3.0). Nothing is written to the owner's files by these changes.
 - codex r1 F7 `node tests/*.cjs` wrong; step 5 untiered => accepted: loop in Tests, tier 5
 - codex r1 claim: fake dispatches `status` as `ls` => confirmed (`tests/herdr-sessions.sh:183`), fixed in step 1
 - codex r1 claim: `appSessions = []` at 1220 not 1219 => confirmed, corrected
+- codex diff r1: 4 findings (model not reported; agent-mcp CLI run)
+- codex diff r1 F1 [blocker] app-focus compared ls addresses without the space's machine => fixed: addresses qualified with `<machine>/`, tests 101 (local t9 vs razer/t9)
+- codex diff r1 F2 [blocker] normaliser regex on a huge entry could stall the list => fixed: only the first three entries are normalised, each cut to 400 characters before the regexes, `jq` bounded at 2 s; test 96 (30 KB entry, under 3 s)
+- codex diff r1 F3 byte cap passed a reply stripped of its newline; two JSON documents accepted => fixed: reply measured in a file, read with `--slurp` and exactly one document; tests 95 (valid JSON over the cap) and 96 (two documents)
+- codex diff r1 F4 unknown-object fallback never shown in the test => fixed: test 90 shows it
+- codex diff r1 claim: suites pass => unverified by Codex (read-only sandbox); run here: node suite, `tests/herdr-sessions.sh` (216 ok), shellcheck, `tests/qml-load.sh` all pass

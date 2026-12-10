@@ -187,7 +187,7 @@ if [[ $1 == status ]]; then
     fail) echo 'status failed' >&2; exit 1 ;;
     hang) exec sleep 5 ;;
     garbage) printf 'not json{\n'; exit ;;
-    huge) head -c 1100000 /dev/zero | tr '\0' a; exit ;;
+    huge) printf '{"errors":["x"]'; head -c 1048570 /dev/zero | tr '\0' ' '; printf '}\n'; exit ;;
   esac
   printf '%s\n' "$FAKE_APP_STATUS"
   exit
@@ -1342,9 +1342,9 @@ check "88 baseline has the agent" jq -e 'length == 1 and .[0].agentList[0].pane 
 check "88 status asked while the window is open" grep -q '^app-call-status' "$FAKE_LOG"
 FAKE_APP_STATUS='{"errors":["keys.json: expected a key"]}' \
   app_errors_case "89 string error" '.appErrors == ["keys.json: expected a key"] and .appErrorCount == 1'
-FAKE_APP_STATUS='{"errors":[{"file":"layouts/main.json","message":"unexpected }"},{"mod":"pr-board"},{"error":"boom"},{"weird":1}]}' \
+FAKE_APP_STATUS='{"errors":[{"file":"layouts/main.json","message":"unexpected }"},{"weird":1},{"mod":"pr-board"},{"error":"boom"}]}' \
   app_errors_case "90 object errors, 3 shown" \
-  '.appErrors == ["layouts/main.json: unexpected }","pr-board","boom"] and .appErrorCount == 4'
+  '.appErrors == ["layouts/main.json: unexpected }","{\"weird\":1}","pr-board"] and .appErrorCount == 4'
 FAKE_APP_STATUS='{"errors":["a","b","c","d","e"]}' \
   app_errors_case "91 five errors" '.appErrors == ["a","b","c"] and .appErrorCount == 5'
 FAKE_APP_STATUS='{"layout":"main"}' app_errors_case "92 no errors key" '.appErrors == [] and .appErrorCount == 0'
@@ -1363,6 +1363,13 @@ FAKE_APP_STATUS=$(jq -cn --arg l "$long" '{errors:["bad\u0007file\nnext", $l]}')
 FAKE_APP_STATUS='{"layout":"main","errors":["keys.json was not applied: key must be a string at line 1 column 3\n"]}' \
   app_errors_case "96 real 0.1.18 keys.json error" \
   '.appErrors == ["keys.json was not applied: key must be a string at line 1 column 3"] and .appErrorCount == 1'
+FAKE_APP_STATUS='{"errors":["a"]}{"errors":["b"]}' \
+  app_errors_case "96 two JSON documents are refused" '.appErrors == [] and .appErrorCount == 0'
+start=$SECONDS
+FAKE_APP_STATUS=$(jq -cn '{errors: [("x" + (" " * 30000) + "y"), "b", "c", "d"]}') \
+  app_errors_case "96 a huge entry stays cheap" \
+  '(.appErrors[0] | length) <= 120 and (.appErrors[0] | startswith("x")) and .appErrorCount == 4'
+check "96 a huge entry is quick" test $((SECONDS - start)) -le 3
 reset
 FAKE_APP_LS_FAIL=refused
 export FAKE_APP_LS_FAIL FAKE_APP_STATUS='{"errors":["x"]}'
@@ -1422,6 +1429,16 @@ FAKE_APP_LS='{"spaces":[{"id":"sp1","machine":null,"tabs":[{"terminals":[{"termi
 rm -f -- "$FAKE_APP_ARGS".*
 out=$("$script" app-focus t9)
 check "101 a sub-agent with its own pane keeps agent.focus" test -e "$FAKE_APP_ARGS.agent.focus" -a ! -e "$FAKE_APP_ARGS.terminal.peek"
+# Another machine's terminals are named within their space's machine: razer's
+# t9 is razer/t9, never this machine's t9.
+FAKE_APP_LS='{"spaces":[{"id":"sp2","machine":"razer","tabs":[{"terminals":[{"terminal":"t2","pane":"p1","sub_agents":["t9"]}]}]}]}'
+rm -f -- "$FAKE_APP_ARGS".*
+"$script" app-focus t9 >/dev/null
+check "101 local t9 is not razer's sub-agent" test -e "$FAKE_APP_ARGS.agent.focus" -a ! -e "$FAKE_APP_ARGS.terminal.peek"
+rm -f -- "$FAKE_APP_ARGS".*
+"$script" app-focus razer/t9 >/dev/null
+mapfile -d '' -t app_args < "$FAKE_APP_ARGS.terminal.peek"
+check "101 razer's sub-agent is peeked at" test "${app_args[*]}" = 'do terminal.peek --terminal razer/t9'
 stop_bg
 
 exit "$failed"
