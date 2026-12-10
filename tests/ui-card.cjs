@@ -12,7 +12,7 @@ const panel = {
   sessionAt() { return this.session; },
   openSession: rec('open'), askKill: rec('kill'), askDelete: rec('delete'), close: rec('close'),
   togglePin: rec('pin'), refresh: rec('refresh'), requestNew: rec('new'), requestPrompt: rec('prompt'),
-  requestInterrupt: rec('interrupt'), textBigger: rec('bigger'), textSmaller: rec('smaller'),
+  requestInterrupt: rec('interrupt'), requestExplain: rec('explain'), textBigger: rec('bigger'), textSmaller: rec('smaller'),
   textReset: rec('reset'),
 };
 const ctx = {
@@ -33,7 +33,7 @@ const key = (t, mods = 0) => { calls.length = 0; ctx.handleTextKey(t, mods); ret
 // key routing
 for (const [t, want] of [['+', 'bigger'], ['=', 'bigger'], ['-', 'smaller'], ['0', 'reset'],
                          ['o', 'open'], ['p', 'pin'], ['r', 'refresh'], ['n', 'new'], ['a', 'prompt'],
-                         ['i', 'interrupt'], ['K', 'kill']]) {
+                         ['i', 'interrupt'], ['w', 'explain'], ['K', 'kill']]) {
   assert.equal(key(t), want, t);
   assert.equal(key(t, ctx.Qt.ShiftModifier), want, `shift ${t}`);
   assert.equal(key(t, ctx.Qt.AltModifier), '', `alt ${t}`);
@@ -102,4 +102,32 @@ assert.doesNotMatch(configBox[0], /errorLine/, 'not tied to the shared error lin
 assert.match(source, /if \(configBox\.visible\) \{ count \+= 1; height \+= configBox\.height \}/);
 assert.ok(source.indexOf('id: staleBox') < source.indexOf('id: configBox') &&
   source.indexOf('id: configBox') < source.indexOf('id: list'), 'under the error line, above the list');
+// #39: the explanation block. Plain text, never clipped, under the title lines;
+// the tint and the click area stay on the title lines.
+{
+  const row = source.slice(source.indexOf('id: agentRow'));
+  const block = row.match(/Text \{\n\s+id: explainBlock\n[^]*?\n {16}\}/);
+  assert.ok(block, 'explainBlock is inside agentRow');
+  assert.match(block[0], /textFormat: Text\.PlainText/);
+  assert.match(block[0], /wrapMode: Text\.Wrap/);
+  assert.doesNotMatch(block[0], /maximumLineCount|elide/);
+  assert.match(block[0], /visible: agentRow\.explained/);
+  assert.match(block[0], /anchors\.topMargin: agentRow\.baseHeight/);
+  assert.match(row, /readonly property bool explained: panel\.explainKey !== ""\n\s+&& panel\.agentKey\(row\.modelData, modelData\.pane\) === panel\.explainKey/);
+  assert.match(row, /height: baseHeight \+ \(explained \? explainBlock\.implicitHeight/);
+  assert.match(row, /Accessible\.description: explained \? panel\.explainText : ""/);
+  const mouse = row.match(/MouseArea \{\n\s+id: agentMouse\n[^]*?\n {16}\}/)[0];
+  assert.match(mouse, /height: agentRow\.baseHeight/);
+  assert.doesNotMatch(mouse, /anchors\.fill/);
+  const shield = row.match(/MouseArea \{\n\s+id: explainMouse\n[^]*?\n {16}\}/);
+  assert.ok(shield, 'the explanation has its own MouseArea');
+  assert.match(shield[0], /anchors\.topMargin: agentRow\.baseHeight/);
+  assert.match(shield[0], /visible: agentRow\.explained/);
+  assert.match(shield[0], /hoverEnabled: true/);
+  assert.match(shield[0], /cursorToAgent\(row\.index, agentRow\.index\)/);
+  assert.doesNotMatch(shield[0], /openSession|focusAgent/);
+  const tint = row.slice(row.indexOf('Rectangle {'), row.indexOf('color: agentRow.tintAlpha'));
+  assert.match(tint, /height: agentRow\.baseHeight/);
+  assert.doesNotMatch(tint, /anchors\.fill/);
+}
 console.log('ui-card ok');

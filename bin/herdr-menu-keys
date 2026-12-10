@@ -26,6 +26,7 @@ o                          → Open the session under the cursor
 x                          → Destroy what the row allows: kill, delete or end the agent (asks first)
 SHIFT + K                  → Destroy, same as x
 i                          → Interrupt the desktop-app agent under the cursor
+w                          → Why a classic herdr agent is in its state; again hides
 +  /  -  /  0              → Text bigger, smaller, reset (not in an input line)
 CTRL + =  /  -  /  0       → Text size, also in an input line
 ?                          → Show this sheet

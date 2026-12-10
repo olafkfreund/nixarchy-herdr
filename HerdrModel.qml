@@ -313,6 +313,7 @@ Item {
       var kept = rowAt(cursor)
       if (kept) showRow(kept.sessionIndex, kept.agentIndex)
     }
+    syncExplain()
   }
 
 
@@ -975,6 +976,111 @@ Item {
     appLaunch(["app-interrupt", agent.pane], "app-interrupt", false, sessionKey(session), false)
   }
 
+  // `w`: why herdr thinks the agent under the cursor is in its state. Each
+  // surface keeps its own answer, and nothing runs until it is asked for.
+  property string explainKey: ""
+  property string explainText: ""
+  property bool explainPending: false
+  property int explainGen: 0
+  property var explainRun: null
+
+  function requestExplain() {
+    var session = sessionAt(cursor), agent = agentAt(cursor)
+    if (!session || !agent || session.kind === "app") return
+    if (!validName(session.name) || !validPane(agent.pane)) return
+    var key = agentKey(session, agent.pane)
+    var same = key === explainKey
+    hideExplain()
+    if (same) return
+    explainGen++
+    explainKey = key
+    explainText = "explaining\u2026"
+    explainPending = true
+    var command = [root.script]
+    if (session.host) command.push("--host", session.host)
+    command.push("explain", session.name, agent.pane)
+    explainRun = explainRunner.createObject(root, { gen: explainGen, key: key, command: command })
+    explainRun.running = true
+  }
+
+  // A run completes once both its output and its exit are in, in either order.
+  function explainStore(run, which, value) {
+    if (run.done) return
+    if (which === "out") { run.out = value; run.gotOut = true }
+    else { run.code = value; run.gotExit = true }
+    if (run.gotOut && run.gotExit) endExplainRun(run, run.out)
+  }
+
+  function explainStartFailed(run) {
+    // Exited already: the output is still on its way, not a failed start.
+    if (run.done || run.gotExit) return
+    endExplainRun(run, JSON.stringify({ ok: false, error: "could not start herdr-sessions" }))
+  }
+
+  function endExplainRun(run, text) {
+    run.done = true
+    applyExplain(text, run.gen, run.key)
+    if (explainRun === run) explainRun = null
+    run.destroy()
+  }
+
+  function applyExplain(text, gen, key) {
+    if (gen !== explainGen || key === "" || key !== explainKey) return
+    var data = null
+    try { data = JSON.parse(text) } catch (e) { data = null }
+    var lines
+    if (!data || typeof data !== "object") lines = ["unexpected output from herdr-sessions"]
+    else if (data.ok === true) {
+      lines = [String(data.state || "") + (data.rule ? " \u00B7 " + data.rule : "")]
+      if (data.evidence) lines.push(String(data.evidence))
+      if (data.note) lines.push(String(data.note))
+    } else lines = [String(data.error || "herdr could not explain that agent")]
+    explainText = lines.join("\n")
+    explainPending = false
+    var row = rowAt(cursor)
+    if (row) showRow(row.sessionIndex, row.agentIndex)
+  }
+
+  function hideExplain() {
+    explainGen++
+    explainKey = ""
+    explainText = ""
+    explainPending = false
+    var run = explainRun
+    explainRun = null
+    if (run) { run.done = true; run.running = false; run.destroy() }
+  }
+
+  // The selection can change under a fixed cursor index when a refresh swaps
+  // the agent there, so this runs after every rebuild as well.
+  function syncExplain() {
+    if (explainKey === "") return
+    var session = sessionAt(cursor), agent = agentAt(cursor)
+    if (!session || !agent || session.kind === "app" || agentKey(session, agent.pane) !== explainKey)
+      hideExplain()
+  }
+
+  Component {
+    id: explainRunner
+    Process {
+      id: run
+      property int gen: 0
+      property string key: ""
+      property string out: ""
+      property int code: 0
+      property bool gotOut: false
+      property bool gotExit: false
+      property bool done: false
+      stdout: StdioCollector {
+        onStreamFinished: root.explainStore(run, "out", text)
+      }
+      onExited: function (exitCode) { root.explainStore(run, "exit", exitCode) }
+      onRunningChanged: if (!running) root.explainStartFailed(run)
+    }
+  }
+
+  onCursorChanged: syncExplain()
+
   function askKillAgent(session) {
     var agent = agentAt(cursor)
     if (!agent || sessionAt(cursor) !== session || !validHcAddress(agent.pane)) return
@@ -1024,6 +1130,7 @@ Item {
       cursorPlaced = false
     } else {
       closeConfirm()
+      hideExplain()
       cursor = -1
       cursorPlaced = false
     }
@@ -1045,6 +1152,7 @@ Item {
     rebuild()
   }
   Component.onDestruction: {
+    hideExplain()
     HerdrStore.detach(ownerToken)
     HerdrActions.unregister(ownerToken)
   }

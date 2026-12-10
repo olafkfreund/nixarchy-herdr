@@ -157,8 +157,8 @@ Object.assign(ctx, { sessions: [{ name: 'a', agentList: [{ pane: 'p1' }, { pane:
 Object.defineProperty(ctx, 'navRows', { get: () => ctx.navRowsFor(ctx.sessions), configurable: true });
 ctx.moveCursor(1);
 assert.deepEqual(ctx.showCalls.at(-1), [0, 1], 'moveCursor passes the agent index');
-assert.equal((source.match(/showRow\([a-z.]*\.sessionIndex, [a-z.]*\.agentIndex\)/g) || []).length, 3,
-  'rebuild (twice) and moveCursor pass the agent index');
+assert.equal((source.match(/showRow\([a-z.]*\.sessionIndex, [a-z.]*\.agentIndex\)/g) || []).length, 4,
+  'rebuild (twice), moveCursor and applyExplain pass the agent index');
 assert.match(source, /function showRow\(sessionIndex, agentIndex\)/);
 console.log('PASS: showRow callers pass the agent index');
 

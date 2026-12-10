@@ -82,6 +82,7 @@ one poll, however many monitors you have. Each keeps its own cursor and scope.
 | `o` | Open the session under the cursor |
 | `x` or `K` | Destroy what the row allows: kill a running session's server, delete a stopped session, or end a desktop-app agent and its sub-agents; asks first, with Cancel selected |
 | `i` | Interrupt the desktop-app agent under the cursor |
+| `w` | Why the agent under the cursor is in its state (`herdr agent explain`); press again to hide. Classic herdr agents only |
 | `+` / `=`, `-`, `0` | Text bigger, smaller, reset (not while typing in an input line) |
 | `Ctrl` + `=` / `-` / `0` | The same, also while typing in an input line |
 | `?` | Close, then show the key sheet |
