@@ -308,6 +308,24 @@ the 1,500-line model. It stays with the manager, who already holds that context.
 Revert the PR, which brings back one model per surface. The two commits (move,
 share) can be reverted separately if only the sharing misbehaves.
 
+## Implementation notes and deviations
+
+- **Step 1, node tests (deviation from "two VM contexts"):**
+  - One context plays both the model and the collector: `view = collector = context`.
+    That is exactly step 1's wiring, where the collector's `view` is its model.
+  - A file-aware extractor takes each function from the file holding its body,
+    never from a one-line forwarder.
+  - Every behavioural assertion is unchanged. The text-retry assertion now
+    checks `listCompleted()` in the collector and the model's `onListCompleted`
+    handler.
+  - Separate store contexts and the two-model QML test come in step 3, when
+    there is something shared to test.
+- **Step 1, exposing the collector:** the model exposes it as
+  `readonly property var collector` (the item id is `collectorItem`), so the
+  headless fixtures can write `m.collector.x`.
+- **Step 1, warnings:** the headless runners print the same warnings as master,
+  line for line.
+
 ## Review triage
 
 - codex plan r1: 7 findings (model not reported; agent-mcp CLI run)

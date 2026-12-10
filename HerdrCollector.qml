@@ -1,0 +1,600 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+
+// Collection for one HerdrModel: the herdr list, the remote hosts, the
+// herdr-core subscription and the app list, with every process and timer
+// they need. The model keeps what is drawn and how you move through it.
+Item {
+  id: root
+  visible: false
+
+  // The model this collects for: its opened/remote state, its counts for the
+  // poll rate, and the rebuild that turns the data into rows.
+  property var view: null
+  property string script: ""
+
+  // Every local list completion, success or failure (the model retries its
+  // text-size file here); and a change to the host list.
+  signal listCompleted()
+
+  // Sessions this machine answered with, kept apart from the remote ones so a
+  // host that goes quiet does not take the local list down with it.
+  property var localSessions: []
+
+  property var hostNames: []
+
+  property var hostSessions: ({})
+
+  // Per host: "ok" when it answered with servers running, "empty" when it
+  // answered with none, "down" when it did not answer, and "checking" until
+  // the first answer after the menu opened.
+  property var hostState: ({})
+
+  property bool reachable: true
+
+  property string errorText: ""
+
+  // Sessions the script left out of the list for size.
+  property int hiddenSessions: 0
+
+  // Bumped when the menu closes; a host poll started before that is stale.
+  property int pollGen: 0
+
+  // herdr-core and herdr-app, read through `hc events` (a subscription that
+  // only says "something changed") and `herdr-sessions app-list`.
+  property bool hcAvailable: true
+
+  property bool appStale: false
+
+  property bool appDirty: false
+
+  property bool appSubLive: false
+
+  property string appError: ""
+
+  // `herdr-app status` errors (invalid layout, keys, settings or mod files):
+  // shown on their own card line and in the tooltip, never on the badge.
+  property var appErrors: []
+
+  property int appErrorCount: 0
+
+  property var appSessions: []
+
+  property var appHostSessions: []
+
+  property var appMachines: []
+
+  property int appCoalesceMs: 250
+
+  property int appWatchdogMs: 40000
+
+  property int appBackoffMs: 2000
+
+  property int appBackoffCur: 0
+
+  property int appListRetries: 0
+
+  // Bumped on a failed start and on every restart: an app-list that began
+  // before then answers for a subscription that is gone, and is dropped.
+  property int appGen: 0
+
+  // Which agent spoke last, as agentKey(), and every agent that
+  // was already asking when we last looked.
+  //
+  // Herdr plays a sound when an agent starts wanting something, and that
+  // sound says only that it happened, not which of them it was. This is the
+  // panel's answer to that: whoever turned blocked or done since the previous
+  // refresh gets a dot that blinks, so the noise you just heard has a face.
+  //
+  // Worked out by comparing polls rather than by trusting a number in the
+  // payload, because herdr's state_change_seq is documented as a sort field
+  // and not as a clock, so whether it counts per server or per agent is not
+  // something to build on. It is only used to break a tie when two agents
+  // start asking within the same poll.
+  property string attentionKey: ""
+
+  // The blink lasts one minute from the moment it starts, so a herd that is
+  // left alone does not blink all night.
+  property bool blinkExpired: false
+
+  property var wantingBefore: ({})
+
+  // The first poll has nothing to compare against, so every agent that is
+  // already waiting would look like it just spoke. That first answer only
+  // sets the baseline: after a shell restart nothing blinks until something
+  // actually changes, which is the honest thing for a signal that means
+  // "this just happened".
+  property bool attentionPrimed: false
+
+  function refresh() {
+    if (!listProc.running && !listProc.open) {
+      listProc.command = [root.script, "list"]
+      listProc.open = true
+      listProc.running = true
+    }
+    // An edit to the app's own files is not an hc event, so an open surface
+    // asks the app list on the poll too; it never queues behind a running one.
+    if (view.opened && !appListProc.running && !appListProc.open) appRunList()
+    // Other machines are asked only while the menu is open. The settle timer
+    // after an action lands here too, and would otherwise start an ssh per
+    // host behind a closed menu.
+    if (!view.remote || !view.opened) return
+    // One process per host, and a host whose last poll is still out is
+    // skipped rather than queued: an unreachable one costs the script's full
+    // 8s ceiling, which is longer than the poll interval.
+    for (var i = 0; i < hostPolls.count; i++) {
+      var poll = hostPolls.objectAt(i)
+      if (poll && !poll.running) poll.start()
+    }
+  }
+
+  // Both signals of a process (its stdout and its exit) come in either order.
+  // Store each, and complete the run when the second one arrives.
+  function storeResult(proc, which, value) {
+    if (which === "out") { proc.out = value; proc.gotOut = true }
+    else { proc.code = value; proc.gotExit = true }
+    if (!proc.gotOut || !proc.gotExit) return
+    finishRun(proc, proc.out, proc.code)
+  }
+
+  // Quickshell reports a command that could not start only by `running`
+  // going false, with neither stdout nor an exit: complete that run once, as
+  // a failure, or whatever waits on it waits for good.
+  function startFailed(proc) {
+    if (!proc.open) return
+    finishRun(proc, JSON.stringify({ ok: false, error: "could not start herdr-sessions" }), -1)
+  }
+
+  function finishRun(proc, out, code) {
+    proc.open = false
+    proc.gotOut = false
+    proc.gotExit = false
+    complete(proc.kind, out, code, proc)
+    // A poll asked for again while it was still exiting starts over now.
+    if (proc.restartPending === true) {
+      proc.restartPending = false
+      if (view.opened) proc.start()
+    }
+  }
+
+  // One completion per poll run; action and kill results arrive in onResult().
+  function complete(kind, out, code, proc) {
+    if (kind === "list") { applyPayload(out, code); return }
+    if (kind === "applist") { applyAppList(out, code, proc.gen); return }
+    if (kind === "host") {
+      if (proc.gen !== pollGen) return
+      applyHostPayload(proc.modelData, code === 0 ? out : "")
+      return
+    }
+  }
+
+  // What a host's dot says: it answered and something is running, it answered
+  // with nothing running, or it did not answer at all.
+  function stateOfHost(host) {
+    if (!host) return "ok"
+    return hostState[host] || "checking"
+  }
+
+  function applyHostPayload(host, text) {
+    // An answer that lands after the menu closed is dropped: the dots and the
+    // title are not on screen, and the next open asks again.
+    if (view.remote && !view.opened) return
+    // New objects every time: assigning the same object back is not a change
+    // to QML, and the title line would keep the state from before it answered.
+    var next = {}, state = {}, key
+    for (key in hostSessions) next[key] = hostSessions[key]
+    for (key in hostState) state[key] = hostState[key]
+    try {
+      var data = JSON.parse(text)
+      if (data.ok !== true) throw new Error("not ok")
+      next[host] = data.sessions || []
+      state[host] = (data.sessions || []).some(function (s) { return s.running }) ? "ok" : "empty"
+    } catch (e) {
+      next[host] = []
+      state[host] = "down"
+    }
+    hostSessions = next
+    hostState = state
+    view.rebuild()
+  }
+
+  function agentWants(status) {
+    return status === "blocked" || status === "done"
+  }
+
+  // A session name is only unique on its own host, so every key the UI
+  // matches rows by carries the host too.
+  function sessionKey(session) {
+    if (session.kind === "app") return "app\u0000" + (session.host || "") + "\u0000" + session.spaceId
+    return (session.host || "") + "\u0000" + session.name
+  }
+
+  function agentKey(session, pane) {
+    return sessionKey(session) + "\u0000" + String(pane)
+  }
+
+  // Everything that is asking for something right now, and which of those is
+  // new since the previous poll. A tie inside one poll goes to the highest
+  // state_change_seq, which is the best herdr can tell us; a tie there too
+  // goes to nobody, because a dot that blinks on the wrong agent is worse
+  // than one that does not blink at all.
+  function updateAttention(sessionList) {
+    var wantingNow = {}
+    var freshest = null
+    var tied = false
+    for (var i = 0; i < sessionList.length; i++) {
+      var session = sessionList[i]
+      var agents = session.agentList || []
+      for (var j = 0; j < agents.length; j++) {
+        if (!root.agentWants(agents[j].status)) continue
+        var key = root.agentKey(session, agents[j].pane)
+        wantingNow[key] = true
+        if (root.wantingBefore[key]) continue
+        var seq = agents[j].seq || 0
+        // App seqs are epoch ms and classic ones are herdr's counters: never
+        // compared across. Within a scale the seq decides; across, classic wins.
+        var app = session.kind === "app"
+        if (freshest === null || (app !== freshest.app ? !app : seq > freshest.seq)) {
+          freshest = { key: key, seq: seq, app: app }
+          tied = false
+        } else if (app === freshest.app && seq === freshest.seq) {
+          tied = true
+        }
+      }
+    }
+
+    // An agent that stopped asking stops blinking, even if nobody took its
+    // place: the blink is about a question still standing, not about history.
+    if (root.attentionKey !== "" && !wantingNow[root.attentionKey])
+      root.attentionKey = ""
+    // Each new key starts an episode, which blinks for a minute.
+    if (freshest !== null && root.attentionPrimed) {
+      root.attentionKey = tied ? "" : freshest.key
+      if (root.attentionKey !== "") {
+        root.blinkExpired = false
+        blinkTimer.restart()
+      }
+    }
+    if (root.attentionKey === "") blinkTimer.stop()
+
+    root.wantingBefore = wantingNow
+    root.attentionPrimed = true
+  }
+
+  Timer {
+    id: blinkTimer
+    interval: 60000
+    onTriggered: root.blinkExpired = true
+  }
+
+  function appMachineState(host) {
+    for (var i = 0; i < appMachines.length; i++)
+      if (appMachines[i].name === host) return appMachines[i].state
+    return ""
+  }
+
+  function appStart() {
+    if (!hcAvailable) return
+    appGen++
+    appSubProc.launched = true
+    appSubProc.exited = false
+    appSubProc.running = true
+    appWatchdog.restart()
+  }
+
+  // Every line proves the subscription alive. Anything but a heartbeat means
+  // "something changed", and only that; its fields are never read.
+  function appLine(line) {
+    appWatchdog.restart()
+    appSubLive = true
+    var msg
+    try { msg = JSON.parse(line) } catch (e) { return }
+    if (!msg || typeof msg !== "object") return
+    for (var k in msg) if (msg[k] === "heartbeat") return
+    appListRetries = 0
+    appRetry.stop()
+    if (appListProc.open) appDirty = true
+    else if (!appCoalesce.running) appCoalesce.start()
+  }
+
+  function appRunList() {
+    if (!hcAvailable) return
+    if (appListProc.running || appListProc.open) { appDirty = true; return }
+    appListProc.gotOut = false
+    appListProc.gotExit = false
+    appListProc.open = true
+    appListProc.gen = appGen
+    appListProc.command = view.remote ? [root.script, "app-list", "--remote"] : [root.script, "app-list"]
+    appListProc.running = true
+  }
+
+  // The subscription ended or went quiet: mark stale, retry after a longer wait.
+  function appSubDown() {
+    if (!hcAvailable || appBackoff.running) return
+    appWatchdog.stop()
+    appCoalesce.stop()
+    appRetry.stop()
+    appListRetries = 0
+    if (appSubProc.running) { appSubProc.launched = false; appSubProc.running = false }
+    appSubLive = false
+    appStale = true
+    appBackoff.interval = nextBackoff()
+    appBackoff.start()
+  }
+
+  function nextBackoff() {
+    var wait = appBackoffCur > 0 ? appBackoffCur : appBackoffMs
+    appBackoffCur = Math.min(wait * 2, 60000)
+    return wait
+  }
+
+  function appSubExited() {
+    if (!appSubProc.launched) return
+    appSubProc.launched = false
+    appSubProc.exited = true
+    appSubDown()
+  }
+
+  // No hc to run: no rows, and no retry.
+  function appSubStartFailed() {
+    appSubProc.launched = false
+    appWatchdog.stop()
+    hcAvailable = false
+    appGen++
+    appRetry.stop()
+    appStale = false
+    appSessions = []
+    appErrors = []
+    appErrorCount = 0
+    appHostSessions = []
+    appMachines = []
+    view.rebuild()
+  }
+
+  function applyAppList(text, code, gen) {
+    var data = null
+    try { data = JSON.parse(text) } catch (e) { data = null }
+    if (gen !== appGen) {
+      // A stale answer changes nothing, but a change that came meanwhile still needs a run.
+    } else if (data && data.ok === true && code === 0) {
+      var rows = data.sessions || []
+      appSessions = rows.filter(function (r) { return !r.host })
+      appHostSessions = view.remote ? rows.filter(function (r) { return r.host }) : []
+      appMachines = data.machines || []
+      appErrors = Array.isArray(data.appErrors)
+        ? data.appErrors.filter(function (e) { return typeof e === "string" }) : []
+      appErrorCount = typeof data.appErrorCount === "number" ? Math.max(data.appErrorCount, appErrors.length)
+        : appErrors.length
+      appError = ""
+      if (appSubLive) appStale = false
+      appListRetries = 0
+      appRetry.stop()
+      appBackoffCur = 0
+      view.rebuild()
+    } else {
+      appStale = true
+      appError = data && data.error ? String(data.error)
+        : code > 0 ? "herdr-sessions exited with code " + code : "unexpected output from herdr-sessions"
+      // Heartbeats keep the watchdog quiet, so nothing else would ask again.
+      // Two retries, then the stale mark waits for a real event or a restart.
+      if (hcAvailable && appSubLive && !appRetry.running && appListRetries < 2) {
+        appListRetries++
+        appRetry.interval = nextBackoff()
+        appRetry.start()
+      }
+    }
+    if (appDirty) { appDirty = false; appRunList() }
+  }
+
+  function applyPayload(text, code) {
+    listCompleted()
+    try {
+      var data = JSON.parse(text)
+      reachable = data.ok === true && !(code > 0)
+      errorText = data.error || (code > 0 ? "herdr-sessions exited with code " + code : "")
+      if (!reachable) return
+      localSessions = data.sessions || []
+      hiddenSessions = data.hidden || 0
+      view.rebuild()
+    } catch (e) {
+      reachable = false
+      errorText = "unexpected output from herdr-sessions"
+    }
+  }
+
+  // The poll rate: faster while the panel is open, and while anything can
+  // change by itself. A done-only herd is waiting for you, not for herdr.
+  function pollInterval() {
+    if (view.opened) return 3000
+    return view.blockedCount > 0 || view.workingCount > 0 ? 5000 : 20000
+  }
+
+  // A host list that changed drops what was kept for the hosts that left.
+  function applyHosts(list) {
+    var next = {}, state = {}
+    for (var i = 0; i < list.length; i++) {
+      if (hostSessions[list[i]] !== undefined) next[list[i]] = hostSessions[list[i]]
+      if (hostState[list[i]] !== undefined) state[list[i]] = hostState[list[i]]
+    }
+    hostNames = list
+    hostSessions = next
+    hostState = state
+    view.rebuild()
+  }
+
+  // The host list, watched so an edit applies without a restart. A missing or
+  // unreadable file means this machine only.
+  FileView {
+    id: hostsFile
+    path: Quickshell.env("HOME") + "/.config/omarchy/herdr.json"
+    watchChanges: true
+    printErrors: false
+    onLoaded: root.applyHosts(root.parseHosts(text()))
+    onLoadFailed: root.applyHosts([])
+    onFileChanged: reload()
+  }
+
+  // Shape-checked here as well as in the script: a name that is not a host
+  // name is dropped rather than passed on.
+  function parseHosts(text) {
+    try {
+      var list = (JSON.parse(text) || {}).hosts || []
+      var out = []
+      for (var i = 0; i < list.length; i++) {
+        var host = String(list[i])
+        if (/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(host) && out.indexOf(host) < 0)
+          out.push(host)
+      }
+      return out
+    } catch (e) {
+      return []
+    }
+  }
+
+  Instantiator {
+    id: hostPolls
+    model: view.remote ? root.hostNames : []
+    delegate: Process {
+      id: hostProc
+      required property string modelData
+      property string kind: "host"
+      property int gen: 0
+      property bool restartPending: false
+      property string out: ""
+      property int code: 0
+      property bool gotOut: false
+      property bool gotExit: false
+      property bool open: false
+      function start() {
+        gen = root.pollGen
+        gotOut = false
+        gotExit = false
+        open = true
+        command = [root.script, "--host", modelData, "list"]
+        running = true
+      }
+      stdout: StdioCollector {
+        onStreamFinished: root.storeResult(hostProc, "out", text)
+      }
+      onExited: function (exitCode) { root.storeResult(hostProc, "exit", exitCode) }
+      onRunningChanged: if (!running) root.startFailed(hostProc)
+    }
+  }
+
+  Process {
+    id: listProc
+    property string kind: "list"
+    property string out: ""
+    property int code: 0
+    property bool gotOut: false
+    property bool gotExit: false
+    property bool open: false
+    stdout: StdioCollector {
+      onStreamFinished: root.storeResult(listProc, "out", text)
+    }
+    onExited: function (exitCode) { root.storeResult(listProc, "exit", exitCode) }
+    onRunningChanged: if (!running) root.startFailed(listProc)
+  }
+
+  Process {
+    id: appSubProc
+    property bool launched: false
+    property bool exited: false
+    command: ["hc", "events", "--json"]
+    stdout: SplitParser {
+      onRead: function (line) { root.appLine(line) }
+    }
+    onExited: root.appSubExited()
+    onRunningChanged: if (!running && launched && !exited) root.appSubStartFailed()
+  }
+
+  Process {
+    id: appListProc
+    property string kind: "applist"
+    property int gen: 0
+    property string out: ""
+    property int code: 0
+    property bool gotOut: false
+    property bool gotExit: false
+    property bool open: false
+    stdout: StdioCollector {
+      onStreamFinished: root.storeResult(appListProc, "out", text)
+    }
+    onExited: function (exitCode) { root.storeResult(appListProc, "exit", exitCode) }
+    onRunningChanged: if (!running) root.startFailed(appListProc)
+  }
+
+  // The first change line waits this long for its neighbours, and later ones
+  // do not push it back, so a burst costs one app-list.
+  Timer {
+    id: appCoalesce
+    interval: root.appCoalesceMs
+    onTriggered: root.appRunList()
+  }
+
+  Timer {
+    id: appWatchdog
+    interval: root.appWatchdogMs
+    onTriggered: root.appSubDown()
+  }
+
+  Timer {
+    id: appRetry
+    onTriggered: root.appRunList()
+  }
+
+  Timer {
+    id: appBackoff
+    onTriggered: root.appStart()
+  }
+
+  Timer {
+    id: settleTimer
+    interval: 400
+    onTriggered: root.refresh()
+  }
+
+  // Polled rather than subscribed: herdr has an event socket, but one per
+  // server, and the count in the bar is the sort of thing that can be a few
+  // seconds old. Faster while the panel is open, because the agent states in
+  // it are what you came to read, and faster while anything is live, because
+  // that is the only time the badge colour can go stale on its own. Idle costs
+  // one poll every twenty seconds and catches the moment you start something.
+  Timer {
+    interval: root.pollInterval()
+    // The bar keeps its badge current all the time. A surface that reaches
+    // other machines polls only while it is open, so closing the menu stops
+    // every ssh call; opening it refreshes straight away.
+    running: !view.remote || view.opened
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: root.refresh()
+  }
+
+  // The collection half of a surface opening or closing (was in the model's
+  // onOpenedChanged): reset the host states and start over on open, drop
+  // every ssh poll on close.
+  function viewOpened(isOpen) {
+    if (isOpen) {
+      hostState = ({})
+      // A poll still exiting from the last opening starts over when it does.
+      for (var p = 0; p < hostPolls.count; p++) {
+        var old = hostPolls.objectAt(p)
+        if (old && old.running) old.restartPending = true
+      }
+      refresh()
+    } else {
+      // Closing stops every ssh call, including the ones still out, and
+      // whatever they were going to say is out of date.
+      pollGen++
+      for (var i = 0; i < hostPolls.count; i++) {
+        var poll = hostPolls.objectAt(i)
+        if (poll) poll.running = false
+      }
+    }
+  }
+
+  // One beat after an action, look again.
+  function settle() { settleTimer.restart() }
+}

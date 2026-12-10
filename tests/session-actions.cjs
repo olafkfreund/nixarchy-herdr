@@ -3,7 +3,19 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(`${__dirname}/../HerdrModel.qml`, 'utf8');
+const modelSource = fs.readFileSync(`${__dirname}/../HerdrModel.qml`, 'utf8');
+const collectorSource = fs.readFileSync(`${__dirname}/../HerdrCollector.qml`, 'utf8');
+// Collection lives in HerdrCollector.qml; the model forwards to it in one line.
+// A function is taken from the file holding its body, never from a forwarder.
+const source = modelSource + '\n' + collectorSource;
+const fnSource = (name) => {
+  for (const src of [collectorSource, modelSource]) {
+    const m = src.match(new RegExp('  function ' + name + '\\([^)]*\\) \\{\\n[^]*?\\n  \\}'))
+      || src.match(new RegExp('  function ' + name + '\\([^)]*\\) \\{(?! return collector\\.)[^\\n]*\\}'));
+    if (m) return m;
+  }
+  return null;
+};
 const actionsSource = fs.readFileSync(`${__dirname}/../HerdrActions.qml`, 'utf8');
 const token = { remote: true };
 const actions = { owners: [], unclaimed: { menu: { action: null, kill: null } }, release() {} };
@@ -50,6 +62,9 @@ const appMark = source.match(/readonly property bool appMark: (.+)/);
 assert.ok(appMark, 'Missing appMark property');
 Object.defineProperty(context, 'appMark', { get() { return vm.runInContext(appMark[1], context); } });
 context.root.urgent = 'URGENT'; context.root.finished = 'GREEN'; context.root.working = 'AMBER';
+// Step 1 of #30: the collector's `view` is the model, so one context plays both.
+context.view = context; context.collector = context;
+context.listCompleted = () => { if (context.textMissing) context.textFileChanged(); };
 vm.createContext(context);
 for (const name of ['validName', 'validPane', 'run', 'openSession', 'focusAgent',
                     'removeSession', 'killSession', 'askKill', 'askDelete', 'ask',
@@ -66,8 +81,9 @@ for (const name of ['validName', 'validPane', 'run', 'openSession', 'focusAgent'
                     'appRunList', 'appSubDown', 'appSubExited', 'appSubStartFailed',
                     'applyAppList', 'appMachineState', 'appRowStale', 'appRowNotLive',
                     'appLaunch', 'confirmMessage', 'subtitleFor', 'agentNote', 'agentColor',
-                    'activateCursor', 'errorLine', 'badgeColor', 'nextBackoff', 'appConfigLine']) {
-  const match = source.match(new RegExp('  function ' + name + '\\([^]*?\\n  \\}'));
+                    'activateCursor', 'errorLine', 'badgeColor', 'nextBackoff', 'appConfigLine',
+                    'settle', 'viewOpened']) {
+  const match = fnSource(name);
   assert.ok(match, `Missing function: ${name}`);
   vm.runInContext(match[0], context);
 }
@@ -210,7 +226,7 @@ console.log('PASS: no host polling while the menu is closed');
 // Where an agent sits: the workspace, then the tab, whichever exist.
 {
   for (const name of ['agentPlace', 'themeColor']) {
-    const match = source.match(new RegExp('  function ' + name + '\\([^]*?\\n  \\}'));
+    const match = fnSource(name);
     assert.ok(match, `Missing function: ${name}`);
     vm.runInContext(match[0], context);
   }
