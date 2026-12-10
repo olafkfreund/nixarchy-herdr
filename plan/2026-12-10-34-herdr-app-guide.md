@@ -123,6 +123,42 @@ no `coders:`.
    review. Then the Codex diff review, PR, CI green, merge, nixarchy bump,
    deploy to p620 and razer with a bus announcement, nixos_config pin.
 
+## Implementation notes and deviations (step 5, microVM)
+
+Checked on 2026-12-10 in a disposable `nixarchy-desktop` microVM
+(`herdr34-1796893061`), with the branch's plugin copied into the guest, and the
+host's herdr-app 0.1.18 and herdr-core 0.1.21 run from the shared store. The
+owner's own files were not touched.
+
+- **D2 passed.** An invalid `keys.json` gave `herdr-app status` `.errors` =
+  `["keys.json was not applied: key must be a string at line 1 column 3\n"]`
+  (strings, with a trailing newline). The open menu showed
+  `Herdr app config: keys.json was not applied: …` on its own urgent line under
+  the header. After restoring the file, the line was gone within one poll while
+  the menu stayed open, with no agent activity (P2). That shape is now fixture
+  96, and lines are trimmed (the newline had become a trailing space).
+- **D1: the fallback applies (deviation, as the spec allowed).** For a
+  sub-agent without a pane (`hc run` from an agent), `agent.focus --terminal`
+  answers `ok` and shows nothing: the app kept the parent. `terminal.peek` shows
+  it the way the app's own sidebar does ("helper · needs you · from t15", keep
+  and close). `app-focus` now peeks when `herdr-app ls` lists the address only
+  in a parent's `sub_agents` and nowhere with a pane; everything else keeps
+  `agent.focus` (tests 101). Through the plugin, the helper opened in the peek;
+  an agent with a pane still took `agent.focus`.
+- **D3:** the real 0.1.18 `ls` gives `sub_agents` as a list of addresses
+  (`["t14"]`), not objects; fixture 100 corrected.
+- **Bug found and fixed (deviation, outside the planned steps).** The app runs
+  under a Nix wrapper, so its process name is `.herdr-app-wrap`, and
+  `pgrep -x herdr-app` finds nothing. That is true on p620 too (checked with
+  `pgrep` while the app ran). `app-focus` focused the agent and then failed with
+  "could not find herdr-app window", and could start a second `herdr-app`.
+  `app_window_match` now matches both names; the fake `pgrep` honours a process
+  name (tests 75, wrapped and another program).
+- **Not checked live:** the bar tooltip and badge (no hover in the VM); covered
+  by `tests/ui-model.cjs`. Remote sub-agents (no second machine in the VM).
+- In the VM, `grim` hung once after a focus change; `herdr-app shot` was used
+  for the app window.
+
 ## Tests
 
 ```bash

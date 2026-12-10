@@ -306,7 +306,7 @@ app_errors_jq=$(cat <<'JQ'
            | if $where != null and $msg != null then "\($where): \($msg)"
              else ($msg // $where // tojson) end
          else tojson end)
-        | gsub("[\u0000-\u001f\u007f]"; " ") | .[0:120])
+        | gsub("[\u0000-\u001f\u007f]"; " ") | sub("^ +"; "") | sub(" +$"; "") | .[0:120])
 JQ
 )
 
@@ -1301,10 +1301,11 @@ app_do() {
 }
 
 # The CLI process can exist without a window. Only a PID present in both
-# pgrep and Hyprland is a window to raise.
+# pgrep and Hyprland is a window to raise. A Nix wrapper runs the binary as
+# .herdr-app-wrapped, which the kernel shortens to .herdr-app-wrap.
 app_window_match() {
   local pids clients matches
-  pids=$(bounded 2 pgrep -x herdr-app 2>/dev/null) || true
+  pids=$(bounded 2 pgrep -x 'herdr-app|\.herdr-app-wrap' 2>/dev/null) || true
   [[ -n $pids ]] || return 1
   clients=$(bounded 2 hyprctl clients -j 2>/dev/null |
     head -c "$((WINDOWS_BYTE_CAP + 1))"; exit "${PIPESTATUS[0]}") || return 3
@@ -1363,12 +1364,33 @@ valid_cascade_key() {
   for addr in "${addresses[@]}"; do valid_hc_address "$addr" || return 1; done
 }
 
+# agent.focus shows an agent with a pane; for a sub-agent without one it
+# answers ok and shows nothing (herdr-app 0.1.18, #34 microVM). The app's own
+# sidebar peeks at those, so a terminal that ls lists only as a sub-agent is
+# peeked at. Anything unknown keeps agent.focus.
+app_focus_command() {
+  local addr=$1
+  run_dir_init || { printf 'agent.focus'; return; }
+  printf '{"spaces":[]}' > "$RUN_DIR/app-ls.json"
+  app_window_status
+  if jq -e --arg a "$addr" '
+      [.spaces[]?.tabs[]?.terminals[]?] as $ts
+      | ($ts | any(.terminal == $a and (.pane // "") != "") | not)
+        and ($ts | any((.sub_agents // []) | index($a) != null))' \
+      "$RUN_DIR/app-ls.json" >/dev/null 2>&1; then
+    printf 'terminal.peek'
+  else
+    printf 'agent.focus'
+  fi
+}
+
 cmd_app_focus() {
-  local addr=${1-} deadline
+  local addr=${1-} deadline command
   valid_hc_address "$addr" || die "not an hc address"
   deadline=$((SECONDS + 5))
   app_start_window
-  while ! app_do focus 1 agent.focus --terminal "$addr"; do
+  command=$(app_focus_command "$addr")
+  while ! app_do focus 1 "$command" --terminal "$addr"; do
     [[ $APP_ERROR == *'Connection refused'* && $SECONDS -lt $deadline ]] || die "$APP_ERROR"
     sleep 0.2
   done
