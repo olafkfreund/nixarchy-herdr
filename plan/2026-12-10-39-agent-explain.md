@@ -408,6 +408,37 @@ new key. Nothing existing changes behaviour.
     (400 ms), then moves the cursor. It checks that stopping the run lands
     nothing on p2: no "could not start", no p1 text.
 
+- **Step 4:** the full Tests block is green. `herdr-sessions.sh` has 262 ok
+  and 0 FAIL. `shellcheck` is clean. All node suites pass. `qml-load` passes.
+  `app-subscription`, `text-scale`, `unload`, `shared-store` and `explain`
+  pass.
+- **Step 5, live in a disposable microVM:**
+  - **Setup:** `nixarchy-desktop`, herdr 0.9.5, and the branch plugin 1.6.0
+    from the working tree. The VM was removed afterwards.
+  - **Passed, demo on, menu:**
+    - `w` on the blocked Migration agent shows `blocked · permission_prompt`
+      and the evidence under the row;
+    - `<b>x</b>` appears literally (plain text);
+    - the red tint covers only the title lines, and the menu grew to fit
+      within its budget;
+    - `w` again hides it.
+  - **Passed, demo off:** `herdr-sessions explain default w1:p1` against a real
+    headless `herdr server` returns herdr's own "agent target w1:p1 not found"
+    (the stderr path). The shell log has no herdr warnings.
+  - **Observed, not caused by #39:** in the VM the pointer sits fixed at
+    640,400, and `hyprctl dispatch movecursor` does not move it. After `w` then
+    Down, the block hid, but the shrinking menu moved the Migration row back
+    under the pointer, and its hover took the cursor back. Any change in the
+    menu's height does this with a pointer resting over it. It could not be
+    isolated in the VM. Proposed as its own issue: hover should follow pointer
+    motion only.
+  - **Pending:**
+    - the dropdown and the pinned card, which have the same Card delegate (its
+      `ui-card` checks pass), and a narrow card at text size 1.6;
+    - a click on the block, and the keyboard-only cursor move;
+    - a real blocked classic agent: the VM has no coding agent, and a plain
+      `herdr server` pane is not an agent.
+
 ## Review triage
 
 - codex plan r1: 7 findings, verdict NOT READY (model not reported; agent-mcp CLI run; worktree unchanged before and after)
