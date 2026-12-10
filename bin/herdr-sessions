@@ -198,8 +198,12 @@ without_herdr_env() {
   env "${unset[@]}" "$@"
 }
 
+# Read once per run (see the dispatcher), so the preflight and the command it
+# guards can never see two different answers.
+DEMO=
 demo_on() {
-  readable_file "$DEMO_FILE"
+  [[ -n $DEMO ]] || { readable_file "$DEMO_FILE" && DEMO=1 || DEMO=0; }
+  [[ $DEMO == 1 ]]
 }
 
 cmd_demo() {
