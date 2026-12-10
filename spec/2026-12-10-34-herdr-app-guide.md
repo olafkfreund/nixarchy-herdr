@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 34
 intent: intent/2026-12-10-34-herdr-app-guide.md
 ---
