@@ -326,6 +326,22 @@ share) can be reverted separately if only the sharing misbehaves.
 - **Step 1, warnings:** the headless runners print the same warnings as master,
   line for line.
 
+- **Step 2, no `hostsChanged` signal:** dropped. Every host-list change already
+  ends in `notify()`, which emits `changed()`, and nothing else listened to it.
+- **Step 2, forwarders:** the model keeps its one-line forwarders, now to
+  `HerdrStore`. `updateAttention` is no longer forwarded, because only the store
+  runs it (P3), in `notify()` before `changed()`.
+- **Step 2, demand counts:** the store's `demandBlocked` and `demandWorking` are
+  computed in `notify()` over `localSessions` and `appSessions`. The poll-rate
+  node case now sets them instead of the model's display counts; its
+  assertions are unchanged.
+- **Step 2, reattach after teardown:** `attach` sets `hcAvailable = true` before
+  `appStart()`, as a freshly created model used to start.
+- **Step 2, a known effect of P5:** closing the last remote surface clears
+  `appHostSessions`, so those keys leave `wantingBefore`. A remote app agent
+  that is still waiting can blink once when the menu reopens. Classic host
+  rows are not cleared and do not do this.
+
 ## Review triage
 
 - codex plan r1: 7 findings (model not reported; agent-mcp CLI run)

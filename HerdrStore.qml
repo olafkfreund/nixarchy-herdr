@@ -1,22 +1,154 @@
+pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// Collection for one HerdrModel: the herdr list, the remote hosts, the
-// herdr-core subscription and the app list, with every process and timer
-// they need. The model keeps what is drawn and how you move through it.
-Item {
+// Collection shared by every HerdrModel (each bar and the menu): the herdr
+// list, the remote hosts, the herdr-core subscription and the app list, with
+// every process and timer they need. Each model keeps what it draws and how
+// you move through it, and tells the store when it opens and closes.
+Singleton {
   id: root
-  visible: false
 
-  // The model this collects for: its opened/remote state, its counts for the
-  // poll rate, and the rebuild that turns the data into rows.
-  property var view: null
-  property string script: ""
+  // The script sits next to this file, as it does for the model.
+  readonly property string script:
+    Qt.resolvedUrl("bin/herdr-sessions").toString().replace(/^file:\/\//, "")
 
+  // Who is watching: token -> { remote, opened }. Replaced, never mutated, so
+  // the bindings below see every change.
+  property var consumers: ({})
+  // False with nobody attached: nothing runs, and a late answer starts nothing.
+  property bool active: false
+  readonly property bool anyAttached: consumerCount(false, false, false) > 0
+  readonly property bool anyOpen: consumerCount(true, false, false) > 0
+  readonly property bool anyRemoteOpen: consumerCount(true, true, false) > 0
+  readonly property bool anyRemoteAttached: consumerCount(false, true, false) > 0
+  readonly property bool anyLocalAttached: consumerCount(false, false, true) > 0
+  // Bumped when the last remote consumer closes: an app-list started for it
+  // must not bring the host rows back.
+  property int remoteGen: 0
+  // Blocked and working over this machine's rows only, for the poll rate:
+  // each surface counts its own scope for its badge.
+  property int demandBlocked: 0
+  property int demandWorking: 0
+
+  // After every change to the collected data; each model rebuilds its rows.
+  signal changed()
   // Every local list completion, success or failure (the model retries its
-  // text-size file here); and a change to the host list.
+  // text-size file here).
   signal listCompleted()
+
+  function consumerCount(opened, remote, local) {
+    var n = 0
+    for (var t in consumers) {
+      var c = consumers[t]
+      if (opened && !c.opened) continue
+      if (remote && !c.remote) continue
+      if (local && c.remote) continue
+      n++
+    }
+    return n
+  }
+
+  function setConsumer(token, entry) {
+    var next = {}
+    for (var t in consumers) if (t !== String(token)) next[t] = consumers[t]
+    if (entry) next[token] = entry
+    consumers = next
+  }
+
+  // A model joins with its current state; an open one refreshes at once.
+  function attach(token, remote, opened) {
+    setConsumer(token, { remote: remote === true, opened: false })
+    if (!active) {
+      active = true
+      hcAvailable = true
+      appStart()
+    }
+    if (opened) setOpened(token, true)
+  }
+
+  function setOpened(token, opened) {
+    var c = consumers[token]
+    if (!c || c.opened === (opened === true)) return
+    var remoteBefore = anyRemoteOpen
+    setConsumer(token, { remote: c.remote, opened: opened === true })
+    if (opened) {
+      if (c.remote) {
+        hostState = ({})
+        // A poll still exiting from the last opening starts over when it does.
+        for (var p = 0; p < hostPolls.count; p++) {
+          var old = hostPolls.objectAt(p)
+          if (old && old.running) old.restartPending = true
+        }
+      }
+      refresh()
+    } else if (remoteBefore && !anyRemoteOpen) {
+      remoteClosed()
+    }
+  }
+
+  // The last remote surface closed: every ssh call stops, including the ones
+  // still out, and whatever they were going to say is out of date.
+  function remoteClosed() {
+    pollGen++
+    remoteGen++
+    for (var i = 0; i < hostPolls.count; i++) {
+      var poll = hostPolls.objectAt(i)
+      if (poll) poll.running = false
+    }
+    appHostSessions = []
+    notify()
+  }
+
+  function detach(token) {
+    if (!consumers[token]) return
+    var remoteBefore = anyRemoteOpen
+    setConsumer(token, null)
+    if (remoteBefore && !anyRemoteOpen) remoteClosed()
+    if (!anyAttached) stop()
+  }
+
+  // Nobody left: stop everything, and drop whatever is still on its way.
+  function stop() {
+    active = false
+    appCoalesce.stop()
+    appWatchdog.stop()
+    appRetry.stop()
+    appBackoff.stop()
+    settleTimer.stop()
+    appDirty = false
+    pollGen++
+    appGen++
+    remoteGen++
+    listProc.open = false
+    listProc.running = false
+    appListProc.open = false
+    appListProc.running = false
+    appSubProc.launched = false
+    appSubProc.running = false
+    appSubLive = false
+    for (var i = 0; i < hostPolls.count; i++) {
+      var poll = hostPolls.objectAt(i)
+      if (poll) { poll.restartPending = false; poll.open = false; poll.running = false }
+    }
+  }
+
+  // Attention over everything held, the poll-rate counts over this machine's
+  // rows, then every model rebuilds.
+  function notify() {
+    var all = localSessions.concat(appSessions)
+    var blocked = 0, working = 0
+    for (var k = 0; k < all.length; k++) {
+      blocked += all[k].blocked || 0
+      working += all[k].working || 0
+    }
+    demandBlocked = blocked
+    demandWorking = working
+    for (var h in hostSessions) all = all.concat(hostSessions[h] || [])
+    updateAttention(all.concat(appHostSessions))
+    changed()
+  }
 
   // Sessions this machine answered with, kept apart from the remote ones so a
   // host that goes quiet does not take the local list down with it.
@@ -108,6 +240,7 @@ Item {
   property bool attentionPrimed: false
 
   function refresh() {
+    if (!active) return
     if (!listProc.running && !listProc.open) {
       listProc.command = [root.script, "list"]
       listProc.open = true
@@ -115,11 +248,11 @@ Item {
     }
     // An edit to the app's own files is not an hc event, so an open surface
     // asks the app list on the poll too; it never queues behind a running one.
-    if (view.opened && !appListProc.running && !appListProc.open) appRunList()
+    if (anyOpen && !appListProc.running && !appListProc.open) appRunList()
     // Other machines are asked only while the menu is open. The settle timer
     // after an action lands here too, and would otherwise start an ssh per
     // host behind a closed menu.
-    if (!view.remote || !view.opened) return
+    if (!anyRemoteOpen) return
     // One process per host, and a host whose last poll is still out is
     // skipped rather than queued: an unreachable one costs the script's full
     // 8s ceiling, which is longer than the poll interval.
@@ -154,14 +287,17 @@ Item {
     // A poll asked for again while it was still exiting starts over now.
     if (proc.restartPending === true) {
       proc.restartPending = false
-      if (view.opened) proc.start()
+      if (active && anyRemoteOpen) proc.start()
     }
   }
 
   // One completion per poll run; action and kill results arrive in onResult().
   function complete(kind, out, code, proc) {
     if (kind === "list") { applyPayload(out, code); return }
-    if (kind === "applist") { applyAppList(out, code, proc.gen); return }
+    if (kind === "applist") {
+      applyAppList(out, code, proc.gen, proc.remote === true && proc.remoteGen === remoteGen)
+      return
+    }
     if (kind === "host") {
       if (proc.gen !== pollGen) return
       applyHostPayload(proc.modelData, code === 0 ? out : "")
@@ -179,7 +315,7 @@ Item {
   function applyHostPayload(host, text) {
     // An answer that lands after the menu closed is dropped: the dots and the
     // title are not on screen, and the next open asks again.
-    if (view.remote && !view.opened) return
+    if (!anyRemoteOpen) return
     // New objects every time: assigning the same object back is not a change
     // to QML, and the title line would keep the state from before it answered.
     var next = {}, state = {}, key
@@ -196,7 +332,7 @@ Item {
     }
     hostSessions = next
     hostState = state
-    view.rebuild()
+    notify()
   }
 
   function agentWants(status) {
@@ -275,7 +411,7 @@ Item {
   }
 
   function appStart() {
-    if (!hcAvailable) return
+    if (!active || !hcAvailable) return
     appGen++
     appSubProc.launched = true
     appSubProc.exited = false
@@ -299,19 +435,22 @@ Item {
   }
 
   function appRunList() {
-    if (!hcAvailable) return
+    if (!active || !hcAvailable) return
     if (appListProc.running || appListProc.open) { appDirty = true; return }
     appListProc.gotOut = false
     appListProc.gotExit = false
     appListProc.open = true
     appListProc.gen = appGen
-    appListProc.command = view.remote ? [root.script, "app-list", "--remote"] : [root.script, "app-list"]
+    // Other machines' app rows only while a remote surface is open (P5).
+    appListProc.remote = anyRemoteOpen
+    appListProc.remoteGen = remoteGen
+    appListProc.command = anyRemoteOpen ? [root.script, "app-list", "--remote"] : [root.script, "app-list"]
     appListProc.running = true
   }
 
   // The subscription ended or went quiet: mark stale, retry after a longer wait.
   function appSubDown() {
-    if (!hcAvailable || appBackoff.running) return
+    if (!active || !hcAvailable || appBackoff.running) return
     appWatchdog.stop()
     appCoalesce.stop()
     appRetry.stop()
@@ -349,10 +488,12 @@ Item {
     appErrorCount = 0
     appHostSessions = []
     appMachines = []
-    view.rebuild()
+    notify()
   }
 
-  function applyAppList(text, code, gen) {
+  // `remoteReply`: this answer was asked with --remote, for a remote surface
+  // that is still open since (remoteGen unchanged).
+  function applyAppList(text, code, gen, remoteReply) {
     var data = null
     try { data = JSON.parse(text) } catch (e) { data = null }
     if (gen !== appGen) {
@@ -360,7 +501,7 @@ Item {
     } else if (data && data.ok === true && code === 0) {
       var rows = data.sessions || []
       appSessions = rows.filter(function (r) { return !r.host })
-      appHostSessions = view.remote ? rows.filter(function (r) { return r.host }) : []
+      appHostSessions = remoteReply === true && anyRemoteOpen ? rows.filter(function (r) { return r.host }) : []
       appMachines = data.machines || []
       appErrors = Array.isArray(data.appErrors)
         ? data.appErrors.filter(function (e) { return typeof e === "string" }) : []
@@ -371,7 +512,7 @@ Item {
       appListRetries = 0
       appRetry.stop()
       appBackoffCur = 0
-      view.rebuild()
+      notify()
     } else {
       appStale = true
       appError = data && data.error ? String(data.error)
@@ -396,7 +537,7 @@ Item {
       if (!reachable) return
       localSessions = data.sessions || []
       hiddenSessions = data.hidden || 0
-      view.rebuild()
+      notify()
     } catch (e) {
       reachable = false
       errorText = "unexpected output from herdr-sessions"
@@ -406,8 +547,8 @@ Item {
   // The poll rate: faster while the panel is open, and while anything can
   // change by itself. A done-only herd is waiting for you, not for herdr.
   function pollInterval() {
-    if (view.opened) return 3000
-    return view.blockedCount > 0 || view.workingCount > 0 ? 5000 : 20000
+    if (anyOpen) return 3000
+    return demandBlocked > 0 || demandWorking > 0 ? 5000 : 20000
   }
 
   // A host list that changed drops what was kept for the hosts that left.
@@ -420,7 +561,7 @@ Item {
     hostNames = list
     hostSessions = next
     hostState = state
-    view.rebuild()
+    notify()
   }
 
   // The host list, watched so an edit applies without a restart. A missing or
@@ -454,7 +595,7 @@ Item {
 
   Instantiator {
     id: hostPolls
-    model: view.remote ? root.hostNames : []
+    model: root.anyRemoteAttached ? root.hostNames : []
     delegate: Process {
       id: hostProc
       required property string modelData
@@ -513,6 +654,8 @@ Item {
     id: appListProc
     property string kind: "applist"
     property int gen: 0
+    property bool remote: false
+    property int remoteGen: 0
     property string out: ""
     property int code: 0
     property bool gotOut: false
@@ -563,36 +706,13 @@ Item {
   // one poll every twenty seconds and catches the moment you start something.
   Timer {
     interval: root.pollInterval()
-    // The bar keeps its badge current all the time. A surface that reaches
-    // other machines polls only while it is open, so closing the menu stops
-    // every ssh call; opening it refreshes straight away.
-    running: !view.remote || view.opened
+    // While a bar is attached the badge stays current all the time. A surface
+    // that reaches other machines polls only while it is open, so a machine
+    // with only the menu asks nothing while it is closed.
+    running: root.active && (root.anyLocalAttached || root.anyOpen)
     repeat: true
     triggeredOnStart: true
     onTriggered: root.refresh()
-  }
-
-  // The collection half of a surface opening or closing (was in the model's
-  // onOpenedChanged): reset the host states and start over on open, drop
-  // every ssh poll on close.
-  function viewOpened(isOpen) {
-    if (isOpen) {
-      hostState = ({})
-      // A poll still exiting from the last opening starts over when it does.
-      for (var p = 0; p < hostPolls.count; p++) {
-        var old = hostPolls.objectAt(p)
-        if (old && old.running) old.restartPending = true
-      }
-      refresh()
-    } else {
-      // Closing stops every ssh call, including the ones still out, and
-      // whatever they were going to say is out of date.
-      pollGen++
-      for (var i = 0; i < hostPolls.count; i++) {
-        var poll = hostPolls.objectAt(i)
-        if (poll) poll.running = false
-      }
-    }
   }
 
   // One beat after an action, look again.

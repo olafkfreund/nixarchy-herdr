@@ -4,14 +4,14 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const modelSource = fs.readFileSync(`${__dirname}/../HerdrModel.qml`, 'utf8');
-const collectorSource = fs.readFileSync(`${__dirname}/../HerdrCollector.qml`, 'utf8');
-// Collection lives in HerdrCollector.qml; the model forwards to it in one line.
+const collectorSource = fs.readFileSync(`${__dirname}/../HerdrStore.qml`, 'utf8');
+// Collection lives in HerdrStore.qml; the model forwards to it in one line.
 // A function is taken from the file holding its body, never from a forwarder.
 const source = modelSource + '\n' + collectorSource;
 const fnSource = (name) => {
   for (const src of [collectorSource, modelSource]) {
     const m = src.match(new RegExp('  function ' + name + '\\([^)]*\\) \\{\\n[^]*?\\n  \\}'))
-      || src.match(new RegExp('  function ' + name + '\\([^)]*\\) \\{(?! return collector\\.)[^\\n]*\\}'));
+      || src.match(new RegExp('  function ' + name + '\\([^)]*\\) \\{(?! return HerdrStore\\.)[^\\n]*\\}'));
     if (m) return m;
   }
   return null;
@@ -62,9 +62,16 @@ const appMark = source.match(/readonly property bool appMark: (.+)/);
 assert.ok(appMark, 'Missing appMark property');
 Object.defineProperty(context, 'appMark', { get() { return vm.runInContext(appMark[1], context); } });
 context.root.urgent = 'URGENT'; context.root.finished = 'GREEN'; context.root.working = 'AMBER';
-// Step 1 of #30: the collector's `view` is the model, so one context plays both.
-context.view = context; context.collector = context;
+// One context plays the model and the shared store (#30): one surface attached,
+// so the store's demand follows this model's opened/remote.
+context.HerdrStore = context; context.active = true; context.remoteGen = 0;
+for (const [name, get] of [['anyOpen', () => context.opened],
+                           ['anyRemoteOpen', () => context.remote && context.opened],
+                           ['anyRemoteAttached', () => context.remote],
+                           ['anyLocalAttached', () => !context.remote]])
+  Object.defineProperty(context, name, { get, configurable: true });
 context.listCompleted = () => { if (context.textMissing) context.textFileChanged(); };
+context.changed = () => context.rebuild();
 vm.createContext(context);
 for (const name of ['validName', 'validPane', 'run', 'openSession', 'focusAgent',
                     'removeSession', 'killSession', 'askKill', 'askDelete', 'ask',
@@ -82,7 +89,7 @@ for (const name of ['validName', 'validPane', 'run', 'openSession', 'focusAgent'
                     'applyAppList', 'appMachineState', 'appRowStale', 'appRowNotLive',
                     'appLaunch', 'confirmMessage', 'subtitleFor', 'agentNote', 'agentColor',
                     'activateCursor', 'errorLine', 'badgeColor', 'nextBackoff', 'appConfigLine',
-                    'settle', 'viewOpened']) {
+                    'settle', 'notify']) {
   const match = fnSource(name);
   assert.ok(match, `Missing function: ${name}`);
   vm.runInContext(match[0], context);
@@ -523,9 +530,12 @@ console.log('PASS: an equal-seq tie blinks nobody');
 {
   fresh();
   context.opened = false;
+  // The store's own demand counts (#30 P2), not a surface's display counts.
+  context.demandBlocked = 0;
+  context.demandWorking = 0;
   context.doneCount = 3;
   assert.equal(context.pollInterval(), 20000);
-  context.workingCount = 1;
+  context.demandWorking = 1;
   assert.equal(context.pollInterval(), 5000);
   context.opened = true;
   assert.equal(context.pollInterval(), 3000);
@@ -565,6 +575,9 @@ console.log('PASS: a done-only list polls every 20 s');
   const runList = (rows, machines) => {
     context.appListProc.running = false;
     context.appListProc.gen = context.appGen;
+    // Tagged as appRunList() tags it: --remote exactly while a remote view is open.
+    context.appListProc.remote = context.anyRemoteOpen;
+    context.appListProc.remoteGen = context.remoteGen;
     finish(context.appListProc, listOut(rows, machines), 0);
   };
 

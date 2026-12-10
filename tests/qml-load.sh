@@ -21,7 +21,7 @@ ShellRoot {
   Timer {
     interval: 100; running: true
     onTriggered: {
-      var files = ["HerdrCollector.qml", "HerdrModel.qml", "ConfirmOverlay.qml", "Card.qml", "Menu.qml", "Panel.qml"]
+      var files = ["HerdrStore.qml", "HerdrModel.qml", "ConfirmOverlay.qml", "Card.qml", "Menu.qml", "Panel.qml"]
       for (var i = 0; i < files.length; i++) {
         var c = Qt.createComponent("file://" + Quickshell.env("PLUGDIR") + "/" + files[i],
                                    Component.PreferSynchronous)

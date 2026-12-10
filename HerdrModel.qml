@@ -5,8 +5,8 @@ import qs.Commons
 import qs.Commons as Commons
 
 // Session state and actions for one surface that shows the herd; the polling
-// lives in its HerdrCollector. The bar widget and the menu each own one, and
-// hand it to Card.qml as `panel`.
+// lives in the shared HerdrStore. The bar widget and the menu each own one,
+// and hand it to Card.qml as `panel`.
 Item {
   id: root
   visible: false
@@ -133,71 +133,61 @@ Item {
 
   property int cursor: -1
 
-  // Collected by HerdrCollector; read here under the names the surfaces use.
-  readonly property var localSessions: collector.localSessions
-  readonly property var hostNames: collector.hostNames
-  readonly property var hostSessions: collector.hostSessions
-  readonly property var hostState: collector.hostState
-  readonly property bool reachable: collector.reachable
-  readonly property string errorText: collector.errorText
-  readonly property int hiddenSessions: collector.hiddenSessions
-  readonly property int pollGen: collector.pollGen
-  readonly property bool hcAvailable: collector.hcAvailable
-  readonly property bool appStale: collector.appStale
-  readonly property bool appDirty: collector.appDirty
-  readonly property bool appSubLive: collector.appSubLive
-  readonly property string appError: collector.appError
-  readonly property var appErrors: collector.appErrors
-  readonly property int appErrorCount: collector.appErrorCount
-  readonly property var appSessions: collector.appSessions
-  readonly property var appHostSessions: collector.appHostSessions
-  readonly property var appMachines: collector.appMachines
-  readonly property int appCoalesceMs: collector.appCoalesceMs
-  readonly property int appWatchdogMs: collector.appWatchdogMs
-  readonly property int appBackoffMs: collector.appBackoffMs
-  readonly property int appBackoffCur: collector.appBackoffCur
-  readonly property int appListRetries: collector.appListRetries
-  readonly property int appGen: collector.appGen
-  readonly property string attentionKey: collector.attentionKey
-  readonly property bool blinkExpired: collector.blinkExpired
-  readonly property var wantingBefore: collector.wantingBefore
-  readonly property bool attentionPrimed: collector.attentionPrimed
+  // Collected by the shared HerdrStore; read here under the names the surfaces use.
+  readonly property var localSessions: HerdrStore.localSessions
+  readonly property var hostNames: HerdrStore.hostNames
+  readonly property var hostSessions: HerdrStore.hostSessions
+  readonly property var hostState: HerdrStore.hostState
+  readonly property bool reachable: HerdrStore.reachable
+  readonly property string errorText: HerdrStore.errorText
+  readonly property int hiddenSessions: HerdrStore.hiddenSessions
+  readonly property int pollGen: HerdrStore.pollGen
+  readonly property bool hcAvailable: HerdrStore.hcAvailable
+  readonly property bool appStale: HerdrStore.appStale
+  readonly property bool appDirty: HerdrStore.appDirty
+  readonly property bool appSubLive: HerdrStore.appSubLive
+  readonly property string appError: HerdrStore.appError
+  readonly property var appErrors: HerdrStore.appErrors
+  readonly property int appErrorCount: HerdrStore.appErrorCount
+  readonly property var appSessions: HerdrStore.appSessions
+  readonly property var appHostSessions: HerdrStore.appHostSessions
+  readonly property var appMachines: HerdrStore.appMachines
+  readonly property int appCoalesceMs: HerdrStore.appCoalesceMs
+  readonly property int appWatchdogMs: HerdrStore.appWatchdogMs
+  readonly property int appBackoffMs: HerdrStore.appBackoffMs
+  readonly property int appBackoffCur: HerdrStore.appBackoffCur
+  readonly property int appListRetries: HerdrStore.appListRetries
+  readonly property int appGen: HerdrStore.appGen
+  readonly property string attentionKey: HerdrStore.attentionKey
+  readonly property bool blinkExpired: HerdrStore.blinkExpired
+  readonly property var wantingBefore: HerdrStore.wantingBefore
+  readonly property bool attentionPrimed: HerdrStore.attentionPrimed
 
   // Collection functions, forwarded so the surfaces and the model keep their names.
-  function refresh() { return collector.refresh() }
-  function storeResult(proc, which, value) { return collector.storeResult(proc, which, value) }
-  function startFailed(proc) { return collector.startFailed(proc) }
-  function finishRun(proc, out, code) { return collector.finishRun(proc, out, code) }
-  function complete(kind, out, code, proc) { return collector.complete(kind, out, code, proc) }
-  function stateOfHost(host) { return collector.stateOfHost(host) }
-  function applyHostPayload(host, text) { return collector.applyHostPayload(host, text) }
-  function agentWants(status) { return collector.agentWants(status) }
-  function sessionKey(session) { return collector.sessionKey(session) }
-  function agentKey(session, pane) { return collector.agentKey(session, pane) }
-  function updateAttention(sessionList) { return collector.updateAttention(sessionList) }
-  function appMachineState(host) { return collector.appMachineState(host) }
-  function appStart() { return collector.appStart() }
-  function appLine(line) { return collector.appLine(line) }
-  function appRunList() { return collector.appRunList() }
-  function appSubDown() { return collector.appSubDown() }
-  function nextBackoff() { return collector.nextBackoff() }
-  function appSubExited() { return collector.appSubExited() }
-  function appSubStartFailed() { return collector.appSubStartFailed() }
-  function applyAppList(text, code, gen) { return collector.applyAppList(text, code, gen) }
-  function applyPayload(text, code) { return collector.applyPayload(text, code) }
-  function pollInterval() { return collector.pollInterval() }
-  function applyHosts(list) { return collector.applyHosts(list) }
-  function parseHosts(text) { return collector.parseHosts(text) }
+  function refresh() { return HerdrStore.refresh() }
+  function storeResult(proc, which, value) { return HerdrStore.storeResult(proc, which, value) }
+  function startFailed(proc) { return HerdrStore.startFailed(proc) }
+  function finishRun(proc, out, code) { return HerdrStore.finishRun(proc, out, code) }
+  function complete(kind, out, code, proc) { return HerdrStore.complete(kind, out, code, proc) }
+  function stateOfHost(host) { return HerdrStore.stateOfHost(host) }
+  function applyHostPayload(host, text) { return HerdrStore.applyHostPayload(host, text) }
+  function agentWants(status) { return HerdrStore.agentWants(status) }
+  function sessionKey(session) { return HerdrStore.sessionKey(session) }
+  function agentKey(session, pane) { return HerdrStore.agentKey(session, pane) }
+  function appMachineState(host) { return HerdrStore.appMachineState(host) }
+  function appStart() { return HerdrStore.appStart() }
+  function appLine(line) { return HerdrStore.appLine(line) }
+  function appRunList() { return HerdrStore.appRunList() }
+  function appSubDown() { return HerdrStore.appSubDown() }
+  function nextBackoff() { return HerdrStore.nextBackoff() }
+  function appSubExited() { return HerdrStore.appSubExited() }
+  function appSubStartFailed() { return HerdrStore.appSubStartFailed() }
+  function applyAppList(text, code, gen) { return HerdrStore.applyAppList(text, code, gen) }
+  function applyPayload(text, code) { return HerdrStore.applyPayload(text, code) }
+  function pollInterval() { return HerdrStore.pollInterval() }
+  function applyHosts(list) { return HerdrStore.applyHosts(list) }
+  function parseHosts(text) { return HerdrStore.parseHosts(text) }
 
-  // The collector, reachable from outside the model too (the headless tests
-  // set its tuning and state there).
-  readonly property var collector: collectorItem
-  HerdrCollector {
-    id: collectorItem
-    view: root
-    script: root.script
-    onListCompleted: if (root.textMissing) root.textFileChanged()
-  }
 
   // Names come back from herdr and go straight back out as an argument. The
   // script checks them too; this is the near end of the same fence.
@@ -247,7 +237,7 @@ Item {
     }
     // A stopped server disappears from the list, and a freshly opened window
     // takes a moment to register its agents. One beat, then look again.
-    collector.settle()
+    HerdrStore.settle()
   }
 
   function claimActions() {
@@ -264,7 +254,7 @@ Item {
     }
     // A silent success claimed while open must not wipe an error on screen.
     if (errors.length > 0) actionError = errors.join("; ")
-    collector.settle()
+    HerdrStore.settle()
     appRunList()
   }
 
@@ -313,7 +303,6 @@ Item {
     if (found >= 0) cursor = found
     else if (cursor > rows.length - 1) cursor = rows.length - 1
 
-    updateAttention(all)
     if (opened && !cursorPlaced) {
       cursor = bestRow()
       cursorPlaced = true
@@ -1025,16 +1014,15 @@ Item {
 
 
   onOpenedChanged: {
+    HerdrStore.setOpened(ownerToken, opened)
     if (opened) {
       actionError = ""
       if (remote) claimActions()
-      collector.viewOpened(true)
       // The list may still be the one from the last poll, so place the cursor
       // on what we know now and again when the fresh answer lands.
       cursor = bestRow()
       cursorPlaced = false
     } else {
-      collector.viewOpened(false)
       closeConfirm()
       cursor = -1
       cursorPlaced = false
@@ -1050,13 +1038,22 @@ Item {
 
 
 
-
-
   Component.onCompleted: {
     ownerToken = HerdrActions.register(remote)
-    appStart()
+    HerdrStore.attach(ownerToken, remote, opened)
+    // The store may already hold rows from another surface: draw them now.
+    rebuild()
   }
-  Component.onDestruction: HerdrActions.unregister(ownerToken)
+  Component.onDestruction: {
+    HerdrStore.detach(ownerToken)
+    HerdrActions.unregister(ownerToken)
+  }
+
+  Connections {
+    target: HerdrStore
+    function onChanged() { root.rebuild() }
+    function onListCompleted() { if (root.textMissing) root.textFileChanged() }
+  }
 
   Connections {
     target: HerdrActions

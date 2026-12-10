@@ -20,11 +20,11 @@ ShellRoot {
   HerdrModel {
     id: m
     remote: false
-    // The tuning lives on the collector (#30); set before the first event.
+    // The tuning lives on the shared store (#30); set before the first event.
     Component.onCompleted: {
-      collector.appCoalesceMs = 100
-      collector.appWatchdogMs = 1500
-      collector.appBackoffMs = 200
+      HerdrStore.appCoalesceMs = 100
+      HerdrStore.appWatchdogMs = 1500
+      HerdrStore.appBackoffMs = 200
     }
   }
 
@@ -44,9 +44,9 @@ ShellRoot {
   }
 
   Component.onCompleted: {
-    m.collector.appStale = true
+    HerdrStore.appStale = true
     if (count(runLog) !== 0 || !m.appMark || !m.badgeShown) fail("stale before the first snapshot must show")
-    m.collector.appStale = false
+    HerdrStore.appStale = false
   }
 
   function tick() {

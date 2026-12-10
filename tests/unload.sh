@@ -6,9 +6,9 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'pkill -f "[s]leep 33\.$$" 2>/dev/null || true; rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/shell/bin" "$tmp/bin"
-cp "$here/qmldir" "$here/HerdrActions.qml" "$here/HerdrModel.qml" "$here/HerdrCollector.qml" "$here/tests/unload.qml" "$tmp/shell/"
+cp "$here/qmldir" "$here/HerdrActions.qml" "$here/HerdrModel.qml" "$here/HerdrStore.qml" "$here/tests/unload.qml" "$tmp/shell/"
 # A qmldir hides unlisted types from a root file in its directory; the plugin never loads HerdrModel that way.
-printf '%s\n' "HerdrModel 1.0 HerdrModel.qml" "HerdrCollector 1.0 HerdrCollector.qml" >> "$tmp/shell/qmldir"
+printf '%s\n' "HerdrModel 1.0 HerdrModel.qml" "singleton HerdrStore 1.0 HerdrStore.qml" >> "$tmp/shell/qmldir"
 cp -r "$here/tests/app-subscription-stubs/Commons" "$tmp/shell/Commons"
 
 # Lists answer at once. An action writes started-<action>-<name>, sleeps, writes
