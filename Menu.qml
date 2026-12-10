@@ -14,9 +14,9 @@ import qs.Ui
 // mouse at all, so this entry point puts the same list on a chord, centred and
 // holding the keyboard while it is up.
 //
-// It owns a HerdrModel of its own rather than sharing the bar's: a plugin's
-// entry points are separate component trees, and a model each keeps the
-// summoned menu working on a machine whose bar does not carry the widget.
+// It owns a HerdrModel of its own (its cursor, confirm and scope), while the
+// data comes from the HerdrStore every surface shares; the store needs no bar,
+// so the summoned menu works on a machine whose bar does not carry the widget.
 Item {
   id: root
 
