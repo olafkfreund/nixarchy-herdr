@@ -120,6 +120,7 @@ PanelKeyCatcher {
     else if (t === "n") panel.requestNew()
     else if (t === "a") panel.requestPrompt()
     else if (t === "i") panel.requestInterrupt()
+    else if (t === "w") panel.requestExplain()
   }
 
   // Focus goes back to the card by hand on the way out. The key catcher gave
@@ -498,9 +499,14 @@ PanelKeyCatcher {
                 // a block of colour all day.
                 readonly property real pad: Style.space(3)
 
-                height: (agentWorkspace.visible
+                // The title lines alone; the explanation, when shown, hangs below.
+                readonly property real baseHeight: (agentWorkspace.visible
                          ? agentWorkspace.implicitHeight + agentTitle.implicitHeight + Style.space(1)
                          : agentTitle.implicitHeight) + pad * 2
+                readonly property bool explained: panel.explainKey !== ""
+                  && panel.agentKey(row.modelData, modelData.pane) === panel.explainKey
+                height: baseHeight + (explained ? explainBlock.implicitHeight + Style.space(2) : 0)
+                Accessible.description: explained ? panel.explainText : ""
 
                 // Three greys down the row, and that is the whole trick:
                 // the workspace is the name of the place and sits at the
@@ -533,9 +539,12 @@ PanelKeyCatcher {
                 // reads as a row of the list rather than a box drawn
                 // around a sentence.
                 Rectangle {
-                  anchors.fill: parent
+                  anchors.top: parent.top
+                  anchors.left: parent.left
+                  anchors.right: parent.right
                   anchors.leftMargin: -Style.space(4)
                   anchors.rightMargin: -Style.space(4)
+                  height: agentRow.baseHeight
                   radius: Style.cornerRadius
                   color: agentRow.tintAlpha > 0
                     ? Qt.rgba(agentRow.tint.r, agentRow.tint.g,
@@ -655,9 +664,30 @@ PanelKeyCatcher {
                 // hovering a child steals hover from the parent, which
                 // would otherwise drop the row highlight the moment you
                 // reached for an agent inside it.
+                // Why herdr thinks the agent is in its state (`w`). Screen text
+                // from the agent's terminal: plain text, never markup, and
+                // not clipped - the script already cut it to 8 lines.
+                Text {
+                  id: explainBlock
+                  anchors.left: agentTitle.left
+                  anchors.right: parent.right
+                  anchors.top: parent.top
+                  anchors.topMargin: agentRow.baseHeight
+                  visible: agentRow.explained
+                  text: agentRow.explained ? panel.explainText : ""
+                  textFormat: Text.PlainText
+                  wrapMode: Text.Wrap
+                  font.family: "monospace"
+                  font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
+                  color: Qt.alpha(panel.foreground, .68)
+                }
+
                 MouseArea {
                   id: agentMouse
-                  anchors.fill: parent
+                  anchors.top: parent.top
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  height: agentRow.baseHeight
                   hoverEnabled: true
                   cursorShape: Qt.PointingHandCursor
                   onContainsMouseChanged: if (containsMouse) panel.cursorToAgent(row.index, agentRow.index)
