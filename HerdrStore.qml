@@ -81,8 +81,9 @@ Singleton {
           var old = hostPolls.objectAt(p)
           if (old && old.running) old.restartPending = true
         }
-        // A local-only app-list still out is asked again with --remote (P5).
-        if (appListProc.open && !appListProc.remote) appDirty = true
+        // An app-list still out that will not keep host rows (local-only, or
+        // from before the last remote close) is asked again with --remote (P5).
+        if (appListProc.open && (!appListProc.remote || appListProc.remoteGen !== remoteGen)) appDirty = true
       }
       refresh()
     } else if (remoteBefore && !anyRemoteOpen) {
@@ -119,13 +120,19 @@ Singleton {
     appRetry.stop()
     appBackoff.stop()
     settleTimer.stop()
+    blinkTimer.stop()
     appDirty = false
     pollGen++
     appGen++
     remoteGen++
+    // Half-collected answers are dropped too, so a restart starts clean.
     listProc.open = false
+    listProc.gotOut = false
+    listProc.gotExit = false
     listProc.running = false
     appListProc.open = false
+    appListProc.gotOut = false
+    appListProc.gotExit = false
     appListProc.running = false
     appSubProc.launched = false
     appSubProc.running = false
@@ -267,6 +274,8 @@ Singleton {
   // Both signals of a process (its stdout and its exit) come in either order.
   // Store each, and complete the run when the second one arrives.
   function storeResult(proc, which, value) {
+    // After the last detach nothing that was still out is applied (P7).
+    if (!active) return
     if (which === "out") { proc.out = value; proc.gotOut = true }
     else { proc.code = value; proc.gotExit = true }
     if (!proc.gotOut || !proc.gotExit) return
@@ -424,6 +433,7 @@ Singleton {
   // Every line proves the subscription alive. Anything but a heartbeat means
   // "something changed", and only that; its fields are never read.
   function appLine(line) {
+    if (!active) return
     appWatchdog.restart()
     appSubLive = true
     var msg

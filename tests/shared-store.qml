@@ -15,6 +15,9 @@ ShellRoot {
   property var menu: null
   property int callsBefore: 0
   property int startsBefore: 0
+  property int appListsBefore: 0
+
+  function appLists() { return lines(callLog).filter(function (l) { return l.indexOf("app-list") === 0 }).length }
 
   Component { id: modelComp; HerdrModel {} }
   // What a surface hands its model: `opened` follows the host's.
@@ -28,12 +31,15 @@ ShellRoot {
   Host { id: barHost }
   Host { id: menuHost; opened: true }
 
-  FileView { id: callLog; path: shell.dir + "/calls"; blockLoading: true; printErrors: false }
-  FileView { id: startLog; path: shell.dir + "/hc-starts"; blockLoading: true; printErrors: false }
+  // Watched, not reloaded on demand: a reload on each tick returned stale text.
+  FileView { id: callLog; path: shell.dir + "/calls"; blockLoading: true; printErrors: false
+             watchChanges: true; onFileChanged: reload() }
+  FileView { id: startLog; path: shell.dir + "/hc-starts"; blockLoading: true; printErrors: false
+             watchChanges: true; onFileChanged: reload() }
   FileView { id: slowFlag; path: shell.dir + "/slow"; printErrors: false }
 
   function lines(view) {
-    try { view.reload(); return view.text().split("\n").filter(function (l) { return l !== "" }) }
+    try { return view.text().split("\n").filter(function (l) { return l !== "" }) }
     catch (e) { return [] }
   }
 
@@ -76,21 +82,23 @@ ShellRoot {
       if (bar.sessions.length === 0) return fail("the bar lost its rows")
       console.log("PASS: destroying the open menu drops the store to the bar's poll rate")
       slowFlag.setText("1")
+      appListsBefore = appLists()
       barHost.opened = true
       next()
     } else if (phase === 2) {
       // Destroy the last model while its app-list is still out.
+      // The slow app-list this opening asked for is out (it sleeps 1.5 s).
       if (waited < 300) return
-      if (lines(callLog).filter(function (l) { return l.indexOf("app-list") === 0 }).length === 0)
-        return fail("opening the bar did not ask the app list")
+      if (appLists() <= appListsBefore) return fail("opening the bar did not ask the app list")
+      // Baseline before the last detach, so anything it starts is counted.
+      callsBefore = lines(callLog).length
+      startsBefore = lines(startLog).length
       bar.destroy()
       bar = null
       next()
     } else if (phase === 3) {
       if (waited < 100) return
       if (HerdrStore.active) return fail("the last detach must stop the store")
-      callsBefore = lines(callLog).length
-      startsBefore = lines(startLog).length
       next()
     } else if (phase === 4) {
       // Past the slow reply and twice the backoff: nothing starts.

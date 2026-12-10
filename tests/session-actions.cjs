@@ -972,9 +972,14 @@ console.log('PASS: the error line order, no destroy button on app rows, the i ke
     hiddenSessions: 0, attentionKey: '', blinkExpired: false, wantingBefore: {}, attentionPrimed: false };
   const timer = () => ({ running: false, starts: 0, start() { this.running = true; this.starts++; },
     restart() { this.running = true; this.starts++; }, stop() { this.running = false; } });
-  const proc = (kind) => ({ kind, running: false, open: false, starts: 0, gen: 0 });
+  const proc = (kind) => {
+    const p = { kind, open: false, starts: 0, gen: 0, _running: false };
+    Object.defineProperty(p, 'running', { get() { return this._running; },
+      set(v) { if (v && !this._running) this.starts++; this._running = v; } });
+    return p;
+  };
   const host = Object.assign(proc('host'), { modelData: 'razer', restartPending: false,
-    start() { this.gen = store.pollGen; this.open = true; this.running = true; this.starts++; } });
+    start() { this.gen = store.pollGen; this.open = true; this.running = true; } });
   const reset = () => Object.assign(store, {
     listProc: proc('list'), appListProc: proc('applist'), appSubProc: { running: false, launched: false, exited: false },
     appCoalesce: timer(), appWatchdog: timer(), appRetry: timer(), appBackoff: timer(), settleTimer: timer(),
@@ -985,7 +990,7 @@ console.log('PASS: the error line order, no destroy button on app rows, the i ke
   vm.createContext(store);
   for (const name of ['consumerCount', 'setConsumer', 'attach', 'setOpened', 'remoteClosed', 'detach', 'stop',
                       'notify', 'refresh', 'storeResult', 'startFailed', 'finishRun', 'complete', 'applyAppList',
-                      'appRunList', 'appStart', 'appSubDown', 'appSubExited', 'nextBackoff', 'pollInterval',
+                      'appRunList', 'appStart', 'appSubDown', 'appSubExited', 'nextBackoff', 'pollInterval', 'appLine',
                       'updateAttention', 'agentWants', 'agentKey', 'sessionKey', 'applyHostPayload', 'applyPayload']) {
     const m = collectorSource.match(new RegExp('  function ' + name + '\\([^)]*\\) \\{\\n[^]*?\\n  \\}'));
     assert.ok(m, `Missing store function: ${name}`);
@@ -1001,7 +1006,7 @@ console.log('PASS: the error line order, no destroy button on app rows, the i ke
   assert.ok(pollRunning, 'poll timer binding');
   store.root = store;
   const polling = () => vm.runInContext(pollRunning[1], store);
-  const done = (p, out) => { p.running = false; store.storeResult(p, 'out', out); store.storeResult(p, 'exit', 0); };
+  const done = (p, out) => { p._running = false; store.storeResult(p, 'out', out); store.storeResult(p, 'exit', 0); };
   const rows = JSON.stringify({ ok: true, sessions: [
     { kind: 'app', name: 'space a', host: '', spaceId: 'a', running: true, agentList: [] },
     { kind: 'app', name: 'space b', host: 'razer', spaceId: 'b', running: true, agentList: [] }], machines: [] });
@@ -1018,14 +1023,16 @@ console.log('PASS: the error line order, no destroy button on app rows, the i ke
   assert.equal(store.pollInterval(), 3000, 'anyone open polls every 3 s');
   done(store.listProc, '{"ok":true,"sessions":[]}');
   done(store.appListProc, rows);
-  store.setOpened('bar2', false);
-  assert.equal(store.pollInterval(), 20000);
-  // A second bar opening while the first stays closed refreshes again.
+  // A bar opening while another is already open refreshes again.
+  const listStarts = store.listProc.starts;
   store.setOpened('bar1', true);
-  assert.equal(store.listProc.running, true, 'every opening refreshes');
+  assert.equal(store.listProc.starts, listStarts + 1, 'every opening refreshes, even with another open');
   done(store.listProc, '{"ok":true,"sessions":[]}');
   done(store.appListProc, rows);
+  store.setOpened('bar2', false);
+  assert.equal(store.pollInterval(), 3000, 'one bar still open');
   store.setOpened('bar1', false);
+  assert.equal(store.pollInterval(), 20000);
   console.log('PASS: the store polls for bars, and every opening refreshes');
 
   // A remote opening resets hostState and starts the host polls; --remote follows it.
@@ -1069,6 +1076,26 @@ console.log('PASS: the error line order, no destroy button on app rows, the i ke
   store.setOpened('menu', false);
   console.log('PASS: a remote opening during a local app-list reruns it with --remote');
 
+  // A quick close and reopen while a remote app-list is still out asks again.
+  store.setOpened('menu', true);
+  done(store.listProc, '{"ok":true,"sessions":[]}');
+  host._running = false; host.open = false;
+  // The opening's refresh started a remote app-list; it is still out.
+  assert.equal(store.appListProc.open && store.appListProc.remote, true);
+  assert.equal(store.appDirty, false);
+  store.setOpened('menu', false);
+  store.setOpened('menu', true);
+  assert.equal(store.appDirty, true, 'an app-list from before the close is asked again');
+  done(store.appListProc, rows);
+  assert.equal(store.appHostSessions.length, 0, 'the old reply keeps no host rows');
+  assert.deepEqual(Array.from(store.appListProc.command), ['/s', 'app-list', '--remote'], 'the rerun asks --remote');
+  done(store.appListProc, rows);
+  assert.equal(store.appHostSessions.length, 1, 'and its reply brings the host rows');
+  done(store.listProc, '{"ok":true,"sessions":[]}');
+  host._running = false; host.open = false;
+  store.setOpened('menu', false);
+  console.log('PASS: a quick close and reopen during a remote app-list asks again');
+
   // Only the menu: no periodic local poll while it is closed.
   store.detach('bar1');
   store.detach('bar2');
@@ -1090,7 +1117,14 @@ console.log('PASS: the error line order, no destroy button on app rows, the i ke
   const starts = () => store.listProc.starts + store.appListProc.starts + host.starts;
   const before = starts();
   store.appDirty = true;
+  const cached = store.localSessions, appRows = store.appSessions;
   done(applist, rows);
+  done(list, '{"ok":true,"sessions":[{"name":"late","running":true,"blocked":1,"agentList":[]}]}');
+  store.appLine('{"event":"changed"}');
+  assert.equal(store.localSessions, cached, 'a late list reply changes nothing');
+  assert.equal(store.appSessions, appRows, 'nor a late app-list reply');
+  assert.equal(store.appCoalesce.running || store.appWatchdog.running, false, 'a late event line arms no timer');
+  assert.equal(store.blinkTimer.running, false);
   store.appSubExited();
   store.appStart();
   store.appRunList();
