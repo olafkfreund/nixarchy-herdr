@@ -352,6 +352,34 @@ share) can be reverted separately if only the sharing misbehaves.
 - **Step 3, CI:** the Quickshell runners (`shared-store.sh` included) are not in
   CI, which has no `qs`. They run locally, like the other three.
 
+- **Step 4, live checks** (2026-12-10, microVM `share30-…`, `nixarchy-desktop`):
+  - **Setup:** the branch plugin, omarchy-edge `20261130-745271c`, and the
+    host's `hc` and `herdr-app` 0.1.21 linked onto the shell's PATH.
+    `hyprctl output create headless` gave a second output (`HEADLESS-1`
+    beside `Virtual-1`).
+  - **Passed, with two outputs:**
+    - one `hc events` process for two bars, and still one with the menu open;
+    - both bars showed badge 1 for one blocked agent (OSC 7501
+      `state=blocked`), then both showed 2 after a second one;
+    - after `hyprctl output remove HEADLESS-1`, a third blocked agent took the
+      remaining bar to 3.
+  - **Passed, menu without the bar widget:** the plugin was enabled through
+    `plugins` and removed from `bar.layout`. The menu showed its rows, Down
+    moved the cursor, and `hc events` ran only while the menu existed (0 closed,
+    1 open).
+  - **Passed, hosts:** with an unreachable host in `herdr.json`, one
+    `herdr-sessions --host` poll ran while the menu was open and none 1.5 s
+    after it closed. The menu title showed the host.
+  - **Passed, demo:** with demo on, the menu showed the canned rows.
+  - **Passed, log:** the shell log had no herdr warnings or errors.
+  - **Pending, not run:**
+    - the menu's cursor and confirm being independent of the dropdown's;
+    - the #34 config-error line, Enter, and the sub-agent peek.
+
+    These are per-model view state and the actions path, which this change does
+    not touch. Node and headless tests cover them, but they were not checked
+    live.
+
 ## Review triage
 
 - codex plan r1: 7 findings (model not reported; agent-mcp CLI run)
