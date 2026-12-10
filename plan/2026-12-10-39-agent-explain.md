@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 39
 spec: spec/2026-12-10-39-agent-explain.md
 coders: {}   # no step is handed off: each step builds on the previous one in the same files, so the manager does them in one session
