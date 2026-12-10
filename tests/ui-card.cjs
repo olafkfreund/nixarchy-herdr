@@ -119,6 +119,13 @@ assert.ok(source.indexOf('id: staleBox') < source.indexOf('id: configBox') &&
   const mouse = row.match(/MouseArea \{\n\s+id: agentMouse\n[^]*?\n {16}\}/)[0];
   assert.match(mouse, /height: agentRow\.baseHeight/);
   assert.doesNotMatch(mouse, /anchors\.fill/);
+  const shield = row.match(/MouseArea \{\n\s+id: explainMouse\n[^]*?\n {16}\}/);
+  assert.ok(shield, 'the explanation has its own MouseArea');
+  assert.match(shield[0], /anchors\.topMargin: agentRow\.baseHeight/);
+  assert.match(shield[0], /visible: agentRow\.explained/);
+  assert.match(shield[0], /hoverEnabled: true/);
+  assert.match(shield[0], /cursorToAgent\(row\.index, agentRow\.index\)/);
+  assert.doesNotMatch(shield[0], /openSession|focusAgent/);
   const tint = row.slice(row.indexOf('Rectangle {'), row.indexOf('color: agentRow.tintAlpha'));
   assert.match(tint, /height: agentRow\.baseHeight/);
   assert.doesNotMatch(tint, /anchors\.fill/);

@@ -439,6 +439,31 @@ new key. Nothing existing changes behaviour.
     - a real blocked classic agent: the VM has no coding agent, and a plain
       `herdr server` pane is not an agent.
 
+- **Fixes after codex diff r1:**
+  - **Click and hover:** an `explainMouse` covers the block. It takes the click
+    and keeps the hover on the same agent, so the session's `rowMouse` neither
+    opens the session nor moves the cursor to its first agent.
+  - **Capture:**
+    - stderr goes through `exec {efd}> >(head -c 2048 > err; cat > /dev/null)`.
+      Only the first 2 KiB is kept while herdr runs, and the rest is drained,
+      so a noisy herdr can neither fill the disk nor die on a closed pipe.
+    - stdout goes to a file, and the cap is checked with `wc -c`: a
+      substitution drops trailing newlines.
+    - The wait for the stderr reader is bounded to 1 s.
+  - **Cuts:** a cut now counts its `…` inside the limit (600 and 200).
+    `agent` and `state` must be non-empty *after* cleaning.
+  - **Recorded output rules:**
+    - `agent` and `state` are cut to 60 characters, `rule` and `region` to 120;
+    - trailing whitespace is stripped from the evidence before the 8-line cut;
+    - the key sheet line now says "classic herdr agent".
+  - **New case-103 checks:**
+    - the note cut to 200;
+    - a state that cleans to nothing;
+    - trailing newlines counting toward the cap;
+    - 3 MB of stderr, which still answers.
+  - The fake herdr gets `FAKE_EXPLAIN_NL` and `FAKE_EXPLAIN_ERR_BYTES`: an
+    environment string over 128 KiB cannot be passed to exec.
+
 ## Review triage
 
 - codex plan r1: 7 findings, verdict NOT READY (model not reported; agent-mcp CLI run; worktree unchanged before and after)
@@ -451,3 +476,11 @@ new key. Nothing existing changes behaviour.
 - codex plan r1 F7 the 8 vs 10 line cap; clipping; the MouseArea over the block; layout checks => fixed: R6, no `maximumLineCount`, and the tint and click area limited to `baseHeight`; the live check covers a narrow card at 1.6, markup-looking evidence, and the pinned card and the menu
 - codex plan r1 claim: both focus paths redirect stdin => refuted by codex, confirmed by me (only ssh, `:952`); the plan now requires `</dev/null` locally and tests it
 - codex plan r1 claim: the p620 capture covers the blocked case => refuted: it was idle; the blocked case stays pending until observed
+- codex diff r1: 6 findings, verdict NOT READY (model not reported; agent-mcp CLI run in a detached worktree; worktree unchanged before and after)
+- codex diff r1 F1 the session's `rowMouse` under the explanation opens the session on a click and moves the cursor on hover => fixed: `explainMouse` over the block, plus ui-card checks. A live click is pending: the VM has no pointer device
+- codex diff r1 F2 stderr is written to disk without a cap while herdr runs => fixed: stderr goes through a `head -c 2048` process substitution that drains the rest, plus a 3 MB stderr case
+- codex diff r1 F3 the cap is measured after the substitution drops trailing newlines (reproduced by me: 300 KB measured as 28 bytes) => fixed: stdout goes to a file and is checked with `wc -c`, plus a trailing-newline case
+- codex diff r1 F4 live checks incomplete (dropdown, pinned card, text size 1.6, click, keyboard-only, `w` on a real pane) => deferred: the VM has no pointer device and no coding agent. The owner checks these after deploy; listed as pending in the step 5 notes
+- codex diff r1 F5 cuts give 601 and 201 characters; `state` is validated before cleaning, so a bell-only state passed => fixed: the `…` counts inside the cut, and the fields are validated after cleaning, plus cases
+- codex diff r1 F6 the metadata cuts and the evidence whitespace strip were not recorded; the key sheet lacked "classic" => fixed: recorded above; the key sheet line now says "classic herdr agent"
+- codex diff r1 claim: the headless test delivers a late answer => refuted, as the reviewer said: the PASS message now says the superseded run is stopped and lands nothing

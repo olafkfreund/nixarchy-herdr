@@ -682,6 +682,22 @@ PanelKeyCatcher {
                   color: Qt.alpha(panel.foreground, .68)
                 }
 
+                // Over the explanation, so neither the session's click (open)
+                // nor its hover (first agent, which would hide this) reaches
+                // through. Hovering it keeps the cursor on this agent.
+                MouseArea {
+                  id: explainMouse
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.bottom: parent.bottom
+                  anchors.top: parent.top
+                  anchors.topMargin: agentRow.baseHeight
+                  visible: agentRow.explained
+                  hoverEnabled: true
+                  onContainsMouseChanged: if (containsMouse) panel.cursorToAgent(row.index, agentRow.index)
+                  onClicked: {}
+                }
+
                 MouseArea {
                   id: agentMouse
                   anchors.top: parent.top

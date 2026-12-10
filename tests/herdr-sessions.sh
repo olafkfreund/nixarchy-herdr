@@ -87,7 +87,9 @@ case "$1 ${2-}" in
     sleep "${FAKE_EXPLAIN_SLEEP:-0}" >/dev/null 2>&1
     [[ -z ${FAKE_EXPLAIN_BYTES-} ]] || head -c "$FAKE_EXPLAIN_BYTES" /dev/zero | tr '\0' ' '
     printf '%s' "${FAKE_EXPLAIN-}"
+    [[ -z ${FAKE_EXPLAIN_NL-} ]] || head -c "$FAKE_EXPLAIN_NL" /dev/zero | tr '\0' '\n'
     printf '%s' "${FAKE_EXPLAIN_ERR-}" >&2
+    [[ -z ${FAKE_EXPLAIN_ERR_BYTES-} ]] || head -c "$FAKE_EXPLAIN_ERR_BYTES" /dev/zero | tr '\0' e >&2
     exit "${FAKE_EXPLAIN_RC:-0}" ;;
   "agent focus")
     if [[ ${FAKE_IGNORE_TERM-} == 1 ]]; then trap '' TERM; fi
@@ -287,7 +289,7 @@ reset() {
     FAKE_HC_INTERRUPT_OUT FAKE_HC_INTERRUPT_RC FAKE_HC_KILL_OUT FAKE_HC_KILL_RC \
     FAKE_APP_DO_ERROR FAKE_APP_DO_ERROR_ONCE FAKE_APP_PIDS \
     FAKE_HC_IDLE FAKE_HC_READ_SLEEP FAKE_CLIENTS_FAIL FAKE_APP_STATUS_FAIL FAKE_APP_COMM \
-    FAKE_EXPLAIN FAKE_EXPLAIN_ERR FAKE_EXPLAIN_RC FAKE_EXPLAIN_SLEEP FAKE_EXPLAIN_BYTES \
+    FAKE_EXPLAIN FAKE_EXPLAIN_ERR FAKE_EXPLAIN_ERR_BYTES FAKE_EXPLAIN_NL FAKE_EXPLAIN_RC FAKE_EXPLAIN_SLEEP FAKE_EXPLAIN_BYTES \
     FAKE_LOG_STDIN FAKE_SSH_RC
   mkdir -p "$HOME/.config/herdr-app"
   rm -f -- "$HOME/.config/herdr-app/view.json"
@@ -1544,7 +1546,15 @@ out=$(FAKE_EXPLAIN=$long "$script" explain s1 w1:p1)
 check "103 cut to 8 lines" jq -e '(.evidence | split("\n") | length) == 8 and (.evidence | endswith("line7…"))' <<<"$out"
 wide=$(jq -n '{agent:"c",state:"blocked",matched_rule:{id:"r"},evaluated_rules:[{id:"r",matched:true,evidence:{region_preview:("x" * 700)}}]}')
 out=$(FAKE_EXPLAIN=$wide "$script" explain s1 w1:p1)
-check "103 cut to 600 characters" jq -e '(.evidence | length) == 601 and (.evidence | endswith("…"))' <<<"$out"
+check "103 cut to 600 characters" jq -e '(.evidence | length) == 600 and (.evidence | endswith("…"))' <<<"$out"
+out=$(FAKE_EXPLAIN="$(jq -n '{agent:"c",state:"idle",matched_rule:null,warning:("w" * 250)}')" "$script" explain s1 w1:p1)
+check "103 note cut to 200 characters" jq -e '(.note | length) == 200 and (.note | endswith("…"))' <<<"$out"
+out=$(FAKE_EXPLAIN='{"agent":"c","state":"\u0007"}' "$script" explain s1 w1:p1)
+check "103 a state that cleans to nothing is refused" jq -e '.error == "unexpected output from herdr"' <<<"$out"
+out=$(FAKE_EXPLAIN=$explain_ok FAKE_EXPLAIN_NL=300000 "$script" explain s1 w1:p1)
+check "103 trailing newlines count toward the cap" jq -e '.error == "unexpected output from herdr"' <<<"$out"
+out=$(FAKE_EXPLAIN=$explain_ok FAKE_EXPLAIN_ERR_BYTES=3000000 "$script" explain s1 w1:p1)
+check "103 megabytes of stderr: still answers" jq -e '.ok and .rule == "perm"' <<<"$out"
 
 reset
 "$script" demo on >/dev/null

@@ -976,12 +976,13 @@ cmd_focus() {
 EXPLAIN_JQ='
   def clean: explode | map(select(. == 10 or (. >= 32 and . != 127 and (. < 128 or . > 159)))) | implode;
   def str: if type == "string" then . elif . == null then "" else tojson end;
-  def cut($n): if length > $n then .[:$n] + "…" else . end;
+  def cut($n): if length > $n then .[:$n - 1] + "…" else . end;
   def lines8: (split("\n")) as $l | if ($l | length) > 8 then ($l[:8] | join("\n")) + "…" else . end;
   if length != 1 or (.[0] | type) != "object" then error("shape") else .[0] end
   | if has("error") then
       {ok: false, error: ((.error.message? // "") | str | clean | if . == "" then "herdr could not explain that agent" else cut(200) end), sessions: []}
-    elif (.agent | type) != "string" or .agent == "" or (.state | type) != "string" or .state == "" then error("fields")
+    elif (.agent | type) != "string" or (.state | type) != "string"
+      or (.agent | clean) == "" or (.state | clean) == "" then error("fields")
     else
       (.matched_rule.id? // "" | str) as $rule
       | {ok: true,
@@ -991,7 +992,7 @@ EXPLAIN_JQ='
          region: (.matched_rule.region? // "" | str | clean | cut(120)),
          evidence: (if $rule == "" then "" else
            [.evaluated_rules[]? | select(.matched == true and .id == $rule)][0].evidence.region_preview? // ""
-           | str | clean | sub("\\s+$"; "") | lines8 | if length > 600 then .[:600] + "…" else . end end),
+           | str | clean | sub("\\s+$"; "") | lines8 | cut(600) end),
          note: ((.fallback_reason // .warning // "") | str | clean | cut(200))}
     end'
 
@@ -1004,15 +1005,24 @@ cmd_explain() {
   local -a cmd=(herdr)
   [[ $name == default ]] || cmd+=(--session "$name")
   cmd+=(agent explain --json "$pane")
-  local err="$RUN_DIR/explain.err" out rc=0 res
-  # The extra byte reveals an oversized answer even when head closes the pipe.
+  local err="$RUN_DIR/explain.err" raw="$RUN_DIR/explain.out" rc=0 res efd epid i
+  # stderr keeps its first 2 KiB while the command runs and the rest is drained,
+  # so a noisy herdr can neither fill the disk nor die on a closed pipe.
+  exec {efd}> >(head -c 2048 > "$err"; cat > /dev/null)
+  epid=$!
+  # stdout goes to a file, not a variable: a substitution drops trailing
+  # newlines, and the size check must see every byte. The extra byte reveals
+  # an oversized answer even when head closes the pipe on the server.
   if [[ -n $HOST ]]; then
-    out=$(ssh_run "$(printf '%q ' "${cmd[@]}")" 4 </dev/null 2>"$err" |
-      head -c "$((EXPLAIN_BYTE_CAP + 1))"; exit "${PIPESTATUS[0]}") || rc=$?
+    (ssh_run "$(printf '%q ' "${cmd[@]}")" 4 </dev/null 2>&"$efd" |
+      head -c "$((EXPLAIN_BYTE_CAP + 1))" > "$raw"; exit "${PIPESTATUS[0]}") || rc=$?
   else
-    out=$(bounded 4 "${cmd[@]}" </dev/null 2>"$err" |
-      head -c "$((EXPLAIN_BYTE_CAP + 1))"; exit "${PIPESTATUS[0]}") || rc=$?
+    (bounded 4 "${cmd[@]}" </dev/null 2>&"$efd" |
+      head -c "$((EXPLAIN_BYTE_CAP + 1))" > "$raw"; exit "${PIPESTATUS[0]}") || rc=$?
   fi
+  exec {efd}>&-
+  # A straggler still holding stderr must not hang this: wait at most 1 s.
+  for ((i = 0; i < 20; i++)); do kill -0 "$epid" 2>/dev/null || break; sleep 0.05; done
   timed_out "$rc" && die "timed out: explain"
   (( rc == 255 )) && [[ -n $HOST ]] && die "$HOST is unreachable"
   # stderr is read only for herdr's own error object (its message, cleaned and
@@ -1021,8 +1031,8 @@ cmd_explain() {
       grep -qE 'unrecognized subcommand|unexpected argument|Usage: herdr agent'; then
     die "this herdr cannot explain agents (needs 0.9.5 or later)"
   fi
-  over_byte_cap "$out" "$EXPLAIN_BYTE_CAP" && die "unexpected output from herdr"
-  res=$(printf '%s' "$out" | jq -sc "$EXPLAIN_JQ" 2>/dev/null) || res=
+  (( $(wc -c < "$raw") > EXPLAIN_BYTE_CAP )) && die "unexpected output from herdr"
+  res=$(jq -sc "$EXPLAIN_JQ" < "$raw" 2>/dev/null) || res=
   if (( rc != 0 )); then
     [[ $res == '{"ok":false,'* ]] || res=$(head -c 2048 "$err" 2>/dev/null | jq -sc "$EXPLAIN_JQ" 2>/dev/null) || res=
     [[ $res == '{"ok":false,'* ]] && { printf '%s\n' "$res"; return 0; }

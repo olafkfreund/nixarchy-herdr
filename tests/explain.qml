@@ -83,7 +83,7 @@ ShellRoot {
       if (a.explainPending) return fail("still pending")
       if (b.explainKey !== "" || b.explainText !== "") return fail("the other surface changed")
       if (explains() !== 2) return fail("expected exactly two explain calls")
-      console.log("PASS: a late answer for another agent is dropped; the other surface is untouched")
+      console.log("PASS: stopping a superseded run lands nothing on the new agent; the other surface is untouched")
       aHost.opened = false
       next()
     } else if (phase === 3) {
