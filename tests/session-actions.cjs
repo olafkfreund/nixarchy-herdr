@@ -702,6 +702,22 @@ console.log('PASS: a done-only list polls every 20 s');
   context.remote = true;
   console.log('PASS: app config errors follow the list; an open surface polls the app list');
 
+  // Enter on a sub-agent's row focuses the sub-agent, not its parent (#34, D1).
+  appFresh();
+  context.hostNames = [];
+  context.sessions = [];
+  const team = app('sp1', '', 't2', 't9');
+  team.agentList[1].title = 'helper';
+  runList([team]);
+  let subRow = -1;
+  for (let i = 0; i < 6; i++) if (context.agentAt(i) && context.agentAt(i).pane === 't9') { subRow = i; break; }
+  assert.ok(subRow >= 0, 'the sub-agent has a row');
+  context.cursor = subRow; context.cursorPlaced = true;
+  context.actionProc = { running: false, kind: 'action' };
+  context.activateCursor();
+  assert.deepEqual(Array.from(context.actionProc.command), ['herdr-sessions', 'app-focus', 't9']);
+  console.log('PASS: Enter on a sub-agent focuses the sub-agent');
+
   // Dispatch by kind
   appFresh();
   context.hostNames = [];

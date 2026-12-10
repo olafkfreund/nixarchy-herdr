@@ -1362,4 +1362,27 @@ out=$("$script" app-list)
 check "99 demo has empty errors" jq -e '.appErrors == [] and .appErrorCount == 0' <<<"$out"
 "$script" demo off >/dev/null
 
+# Sub-agents (#34, D1): a terminal started by an agent is its own row and
+# Enter sends agent.focus with its own address, which the app documents as
+# "Show an agent (sub-agents too)". Same rows with and without `sub_agents`
+# in herdr-app ls (D3, 0.1.18 and 0.1.21 shapes).
+reset
+export FAKE_HC_SNAPSHOT='{"seq":1,"terminals":[{"address":"t2","state":"live","status":{"state":"working","kind":null},"parent":null,"die_with_parent":false,"labels":{"herdr.space":"sp1","where":"api / 1"},"title":"lead","argv":[],"status_ms":5},{"address":"t9","state":"live","status":{"state":"blocked","kind":"question"},"parent":"t2","die_with_parent":true,"labels":{},"title":"helper","argv":[],"status_ms":6}]}'
+export FAKE_APP_LS='{"spaces":[{"id":"sp1","name":"api","machine":null,"tabs":[{"id":"tb1","name":"1","terminals":[{"terminal":"t2","pane":"p1","status":"working"}]}]}]}'
+plain=$("$script" app-list | jq -c .sessions)
+check "100 sub-agent is its own row" jq -e '
+  [.[].agentList[] | {pane, status}] == [{"pane":"t2","status":"working"},{"pane":"t9","status":"blocked"}]' <<<"$plain" ||
+  printf '  got: %.400s\n' "$plain"
+FAKE_APP_LS='{"spaces":[{"id":"sp1","name":"api","machine":null,"tabs":[{"id":"tb1","name":"1","terminals":[{"terminal":"t2","pane":"p1","status":"working","app":"claude","name":"lead","sub_agents":[{"terminal":"t9","status":"blocked"}]}]}]}]}'
+with_sub=$("$script" app-list | jq -c .sessions)
+check "100 sub_agents in ls changes no row" test "$with_sub" = "$plain"
+reset
+FAKE_APP_LS_FAIL=refused
+export FAKE_APP_LS_FAIL
+out=$("$script" app-focus t9)
+stop_bg
+check "100 sub-agent focus" jq -e '.ok == true' <<<"$out"
+mapfile -d '' -t app_args < "$FAKE_APP_ARGS.agent.focus"
+check "100 sub-agent focused by its own address" test "${app_args[*]}" = 'do agent.focus --terminal t9'
+
 exit "$failed"
