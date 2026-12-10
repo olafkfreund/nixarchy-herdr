@@ -292,6 +292,38 @@ app_attention() {
   printf '{"attention":{}}' > "$RUN_DIR/attention.json"
 }
 
+# `herdr-app status` .errors (invalid layout, keys, settings, programs or mod
+# files) as short lines. The entry shape is not documented, so a string stays,
+# an object gives "<file>: <message>", and anything else its JSON.
+app_errors_jq=$(cat <<'JQ'
+  def first_text($xs): [$xs[] | select(type == "string" and . != "")] | .[0];
+  (if type == "object" then (.errors // []) else [] end)
+  | (if type == "array" then . else [] end)
+  | map((if type == "string" then .
+         elif type == "object" then
+           first_text([.file, .path, .name, .mod]) as $where
+           | first_text([.message, .error]) as $msg
+           | if $where != null and $msg != null then "\($where): \($msg)"
+             else ($msg // $where // tojson) end
+         else tojson end)
+        | gsub("[\u0000-\u001f\u007f]"; " ") | .[0:120])
+JQ
+)
+
+# Only for the list, never for focus, new or the kill recheck: any failure
+# leaves the `[]` written before, so a bad answer cannot fail the agents.
+app_config_errors() {
+  local out rc=0
+  out=$(bounded 1 herdr-app status 2>/dev/null |
+    head -c "$((SESSION_FILE_CAP + 1))"; exit "${PIPESTATUS[0]}") || rc=$?
+  (( rc == 0 )) || return 0
+  over_byte_cap "$out" "$SESSION_FILE_CAP" && return 0
+  printf '%s' "$out" | jq -c "$app_errors_jq" > "$RUN_DIR/app-errors.tmp" 2>/dev/null &&
+    jq -e 'type == "array"' "$RUN_DIR/app-errors.tmp" >/dev/null 2>&1 &&
+    mv -f -- "$RUN_DIR/app-errors.tmp" "$RUN_DIR/app-errors.json"
+  return 0
+}
+
 app_merge_jq=$(cat <<'JQ'
   def machine: (.address | split("/") | if length > 1 then .[0] else "" end);
   def parent_addr: if .parent == null then null
@@ -354,8 +386,10 @@ app_merge_jq=$(cat <<'JQ'
          hiddenAgents: (($group | length) - ($shown | length)),
          agentList:$shown, projects:[], windowAddress:""}))
   | if $remote then . else map(select(.host == "")) end as $sessions
+  | (($errorsIn[0] // []) | if type == "array" then . else [] end) as $appErrors
   | {ok:true, error:"", sessions:$sessions, windowOpen:$windowOpen,
-     machines: (if $remote then ($machinesIn[0].machines // []) else [] end)}
+     machines: (if $remote then ($machinesIn[0].machines // []) else [] end),
+     appErrors: $appErrors[0:3], appErrorCount: ($appErrors | length)}
 JQ
 )
 
@@ -369,6 +403,10 @@ cmd_app_list() {
   app_attention
   wait "$job" || true
   JOB_PIDS=()
+  printf '[]' > "$RUN_DIR/app-errors.json"
+  if [[ -z $target && $(cat -- "$RUN_DIR/window-open.json" 2>/dev/null) == true ]]; then
+    app_config_errors
+  fi
   if [[ $remote == true ]]; then
     out=$(bounded 2 hc machine ls --json 2>/dev/null |
       head -c "$((SESSION_FILE_CAP + 1))"; exit "${PIPESTATUS[0]}") || true
@@ -384,6 +422,7 @@ cmd_app_list() {
     --slurpfile attentionIn "$RUN_DIR/attention.json" \
     --slurpfile windowIn "$RUN_DIR/window-open.json" \
     --slurpfile machinesIn "$RUN_DIR/machines.json" \
+    --slurpfile errorsIn "$RUN_DIR/app-errors.json" \
     "$app_merge_jq" "$RUN_DIR/hc-snapshot.json" 2>/dev/null) || die "could not read herdr-core"
   over_byte_cap "$out" "$TOTAL_BYTE_CAP" && die "could not read herdr-core"
   printf '%s\n' "$out"
@@ -1437,7 +1476,7 @@ case "${1:-list}" in
     shift
     [[ -z $HOST ]] || die "app commands run locally"
     if demo_on; then
-      printf '{"ok":true,"error":"","sessions":[{"kind":"app","name":"demo","host":"","spaceId":"demo","running":true,"readable":true,"stale":false,"agents":1,"blocked":0,"done":0,"working":1,"hiddenAgents":0,"agentList":[{"title":"Demo agent","status":"working","kind":null,"pane":"t1","tab":"","seq":0,"cascade":[],"cascadeKey":""}],"projects":[],"windowAddress":""}],"windowOpen":false,"machines":[]}\n'
+      printf '{"ok":true,"error":"","sessions":[{"kind":"app","name":"demo","host":"","spaceId":"demo","running":true,"readable":true,"stale":false,"agents":1,"blocked":0,"done":0,"working":1,"hiddenAgents":0,"agentList":[{"title":"Demo agent","status":"working","kind":null,"pane":"t1","tab":"","seq":0,"cascade":[],"cascadeKey":""}],"projects":[],"windowAddress":""}],"windowOpen":false,"machines":[],"appErrors":[],"appErrorCount":0}\n'
     else cmd_app_list "${1-}"; fi ;;
   app-focus|app-prompt|app-interrupt|app-kill|app-new)
     action=${1#app-}; shift

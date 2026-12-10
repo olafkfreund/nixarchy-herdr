@@ -181,6 +181,17 @@ if [[ $1 == do ]]; then
   printf '{"id":"sp1"}\n'
   exit
 fi
+if [[ $1 == status ]]; then
+  printf 'app-call-status\n' >> "$FAKE_LOG"
+  case ${FAKE_APP_STATUS_FAIL-} in
+    fail) echo 'status failed' >&2; exit 1 ;;
+    hang) exec sleep 5 ;;
+    garbage) printf 'not json{\n'; exit ;;
+    huge) head -c 1100000 /dev/zero | tr '\0' a; exit ;;
+  esac
+  printf '%s\n' "$FAKE_APP_STATUS"
+  exit
+fi
 if [[ -e $FAKE_APP_OPEN ]]; then printf '%s\n' "$FAKE_APP_LS"; exit; fi
 case ${FAKE_APP_LS_FAIL-} in
   refused) echo 'Connection refused' >&2; exit 1 ;;
@@ -266,12 +277,13 @@ reset() {
     FAKE_HC_SEND_OUT FAKE_HC_SEND_RC FAKE_HC_SEND_SLEEP FAKE_HC_READ_OUT FAKE_HC_READ_RC \
     FAKE_HC_INTERRUPT_OUT FAKE_HC_INTERRUPT_RC FAKE_HC_KILL_OUT FAKE_HC_KILL_RC \
     FAKE_APP_DO_ERROR FAKE_APP_DO_ERROR_ONCE FAKE_APP_PIDS \
-    FAKE_HC_IDLE FAKE_HC_READ_SLEEP FAKE_CLIENTS_FAIL
+    FAKE_HC_IDLE FAKE_HC_READ_SLEEP FAKE_CLIENTS_FAIL FAKE_APP_STATUS_FAIL
   mkdir -p "$HOME/.config/herdr-app"
   rm -f -- "$HOME/.config/herdr-app/view.json"
   export FAKE_HC_SNAPSHOT='{"seq":1,"terminals":[]}'
   export FAKE_HC_MACHINES='{"machines":[]}'
   export FAKE_APP_LS='{"spaces":[]}'
+  export FAKE_APP_STATUS='{"errors":[]}'
   export FAKE_HC_SEND_OUT='{"started":true,"status":"working","turn":1,"wait":{"reason":"status","ended":true,"status":"idle","exit_code":0}}'
   export FAKE_HC_READ_OUT='screen'
   export FAKE_HC_INTERRUPT_OUT='{"key":"t1","outcome":"stopped"}'
@@ -1299,5 +1311,55 @@ reset
 long=$(jq -nr '[range(400) | "t\(.)"] | join(",")')
 out=$("$script" app-kill t1 "$long")
 check "87 cascade key of 400 addresses is accepted" jq -e '.error != "not a cascade key"' <<<"$out"
+
+# App config errors from `herdr-app status` (#34). Each case keeps the agents.
+app_errors_case() {
+  local name=$1 want=$2 out
+  out=$("$script" app-list)
+  check "$name" jq -e --argjson base "$base_sessions" "
+    .ok == true and .windowOpen == true and .sessions == \$base and ($want)" <<<"$out" ||
+    printf '  got: %.400s\n' "$out"
+}
+reset
+export FAKE_HC_SNAPSHOT='{"seq":1,"terminals":[{"address":"t2","state":"live","status":{"state":"working","kind":null},"parent":null,"die_with_parent":false,"labels":{"herdr.space":"sp1","where":"api / 1"},"title":"agent","argv":[],"status_ms":5}]}'
+base_sessions=$("$script" app-list | jq -c .sessions)
+check "88 baseline has the agent" jq -e 'length == 1 and .[0].agentList[0].pane == "t2"' <<<"$base_sessions"
+check "88 status asked while the window is open" grep -q '^app-call-status' "$FAKE_LOG"
+FAKE_APP_STATUS='{"errors":["keys.json: expected a key"]}' \
+  app_errors_case "89 string error" '.appErrors == ["keys.json: expected a key"] and .appErrorCount == 1'
+FAKE_APP_STATUS='{"errors":[{"file":"layouts/main.json","message":"unexpected }"},{"mod":"pr-board"},{"error":"boom"},{"weird":1}]}' \
+  app_errors_case "90 object errors, 3 shown" \
+  '.appErrors == ["layouts/main.json: unexpected }","pr-board","boom"] and .appErrorCount == 4'
+FAKE_APP_STATUS='{"errors":["a","b","c","d","e"]}' \
+  app_errors_case "91 five errors" '.appErrors == ["a","b","c"] and .appErrorCount == 5'
+FAKE_APP_STATUS='{"layout":"main"}' app_errors_case "92 no errors key" '.appErrors == [] and .appErrorCount == 0'
+FAKE_APP_STATUS='{"errors":"keys.json"}' app_errors_case "93 errors not an array" '.appErrors == [] and .appErrorCount == 0'
+FAKE_APP_STATUS='["x"]' app_errors_case "94 status not an object" '.appErrors == [] and .appErrorCount == 0'
+for mode in garbage huge fail hang; do
+  start=$SECONDS
+  FAKE_APP_STATUS_FAIL=$mode app_errors_case "95 status $mode" '.appErrors == [] and .appErrorCount == 0'
+  check "95 status $mode is bounded" test $((SECONDS - start)) -le 4
+done
+long=$(printf 'x%.0s' {1..200})
+FAKE_APP_STATUS=$(jq -cn --arg l "$long" '{errors:["bad\u0007file\nnext", $l]}') \
+  app_errors_case "96 control characters and length" \
+  '.appErrors[0] == "bad file next" and (.appErrors[1] | length) == 120'
+reset
+FAKE_APP_LS_FAIL=refused
+export FAKE_APP_LS_FAIL FAKE_APP_STATUS='{"errors":["x"]}'
+out=$("$script" app-list)
+check "97 window closed: no errors" jq -e '.ok and .windowOpen == false and .appErrors == [] and .appErrorCount == 0' <<<"$out"
+check "97 window closed: status not asked" test -z "$(grep '^app-call-status' "$FAKE_LOG")"
+reset
+export FAKE_APP_STATUS='{"errors":["x"]}'
+"$script" app-new alpha /tmp '' >/dev/null 2>&1 || true
+"$script" app-kill t1 t2 >/dev/null 2>&1 || true
+"$script" app-focus t1 >/dev/null 2>&1 || true
+stop_bg
+check "98 focus, new and kill never ask status" test -z "$(grep '^app-call-status' "$FAKE_LOG")"
+"$script" demo on >/dev/null
+out=$("$script" app-list)
+check "99 demo has empty errors" jq -e '.appErrors == [] and .appErrorCount == 0' <<<"$out"
+"$script" demo off >/dev/null
 
 exit "$failed"
