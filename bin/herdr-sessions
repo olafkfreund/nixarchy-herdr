@@ -66,6 +66,8 @@ die() {
 # memory this costs" is the wrong default even when the number never bites.
 SESSIONS_BYTE_CAP=$((2 * 1024 * 1024))
 SNAPSHOT_BYTE_CAP=$((2 * 1024 * 1024))
+# `agent explain --json` previews the screen once per rule; far more is not an answer.
+EXPLAIN_BYTE_CAP=262144
 WINDOWS_BYTE_CAP=$((4 * 1024 * 1024))
 SESSION_FILE_CAP=$((1 * 1024 * 1024))
 # The assembled object, which is the one bound that covers a hundred sessions
@@ -967,6 +969,69 @@ cmd_focus() {
   printf '{"ok":true}\n'
 }
 
+# Why herdr thinks an agent is in its state: the rule that matched and the
+# screen text it matched on. Read-only. The screen text is the agent's own
+# terminal, so it is cleaned and cut here, in jq, before anything shows it.
+# shellcheck disable=SC2016 # jq variables, not shell ones
+EXPLAIN_JQ='
+  def clean: explode | map(select(. == 10 or (. >= 32 and . != 127 and (. < 128 or . > 159)))) | implode;
+  def str: if type == "string" then . elif . == null then "" else tojson end;
+  def cut($n): if length > $n then .[:$n] + "…" else . end;
+  def lines8: (split("\n")) as $l | if ($l | length) > 8 then ($l[:8] | join("\n")) + "…" else . end;
+  if length != 1 or (.[0] | type) != "object" then error("shape") else .[0] end
+  | if has("error") then
+      {ok: false, error: ((.error.message? // "") | str | clean | if . == "" then "herdr could not explain that agent" else cut(200) end), sessions: []}
+    elif (.agent | type) != "string" or .agent == "" or (.state | type) != "string" or .state == "" then error("fields")
+    else
+      (.matched_rule.id? // "" | str) as $rule
+      | {ok: true,
+         agent: (.agent | clean | cut(60)),
+         state: (.state | clean | cut(60)),
+         rule: ($rule | clean | cut(120)),
+         region: (.matched_rule.region? // "" | str | clean | cut(120)),
+         evidence: (if $rule == "" then "" else
+           [.evaluated_rules[]? | select(.matched == true and .id == $rule)][0].evidence.region_preview? // ""
+           | str | clean | sub("\\s+$"; "") | lines8 | if length > 600 then .[:600] + "…" else . end end),
+         note: ((.fallback_reason // .warning // "") | str | clean | cut(200))}
+    end'
+
+cmd_explain() {
+  local name="${1-}" pane="${2-}"
+  valid_session_name "$name" || die "not a session name"
+  valid_pane_id "$pane" || die "not a pane id"
+  run_dir_init || die "could not make a temporary directory"
+
+  local -a cmd=(herdr)
+  [[ $name == default ]] || cmd+=(--session "$name")
+  cmd+=(agent explain --json "$pane")
+  local err="$RUN_DIR/explain.err" out rc=0 res
+  # The extra byte reveals an oversized answer even when head closes the pipe.
+  if [[ -n $HOST ]]; then
+    out=$(ssh_run "$(printf '%q ' "${cmd[@]}")" 4 </dev/null 2>"$err" |
+      head -c "$((EXPLAIN_BYTE_CAP + 1))"; exit "${PIPESTATUS[0]}") || rc=$?
+  else
+    out=$(bounded 4 "${cmd[@]}" </dev/null 2>"$err" |
+      head -c "$((EXPLAIN_BYTE_CAP + 1))"; exit "${PIPESTATUS[0]}") || rc=$?
+  fi
+  timed_out "$rc" && die "timed out: explain"
+  (( rc == 255 )) && [[ -n $HOST ]] && die "$HOST is unreachable"
+  # stderr is read only for herdr's own error object (its message, cleaned and
+  # cut by jq) and to tell an old herdr apart; nothing else from it is shown.
+  if (( rc != 0 )) && head -c 2048 "$err" 2>/dev/null |
+      grep -qE 'unrecognized subcommand|unexpected argument|Usage: herdr agent'; then
+    die "this herdr cannot explain agents (needs 0.9.5 or later)"
+  fi
+  over_byte_cap "$out" "$EXPLAIN_BYTE_CAP" && die "unexpected output from herdr"
+  res=$(printf '%s' "$out" | jq -sc "$EXPLAIN_JQ" 2>/dev/null) || res=
+  if (( rc != 0 )); then
+    [[ $res == '{"ok":false,'* ]] || res=$(head -c 2048 "$err" 2>/dev/null | jq -sc "$EXPLAIN_JQ" 2>/dev/null) || res=
+    [[ $res == '{"ok":false,'* ]] && { printf '%s\n' "$res"; return 0; }
+    die "herdr could not explain that agent"
+  fi
+  [[ -n $res ]] || die "unexpected output from herdr"
+  printf '%s\n' "$res"
+}
+
 # ------------------------------------------------------------ new session
 
 # Whether a session of that name exists on the host this runs against,
@@ -1533,6 +1598,11 @@ case "${1:-list}" in
   # cannot reach a real session.
   open) shift; if demo_on; then printf '{"ok":true}\n'; else cmd_open "${1-}"; fi ;;
   focus) shift; if demo_on; then printf '{"ok":true}\n'; else cmd_focus "${1-}" "${2-}"; fi ;;
+  # Read-only, but the demo answers from canned data like everything else.
+  explain) shift
+    if demo_on; then
+      printf '%s\n' '{"ok":true,"agent":"claude","state":"blocked","rule":"permission_prompt","region":"prompt_box_body","evidence":"Allow edit to src/<b>x</b>.rs?\n1. Yes\n2. No","note":""}'
+    else cmd_explain "${1-}" "${2-}"; fi ;;
   new) shift; if demo_on; then printf '{"ok":true}\n'; else cmd_new "${1-}" "${2-}"; fi ;;
   prompt) shift; if demo_on; then printf '{"ok":true}\n'; else cmd_prompt "${1-}" "${2-}"; fi ;;
   kill|delete)

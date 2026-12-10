@@ -82,6 +82,13 @@ case "$1 ${2-}" in
     else
       printf '%s' "${FAKE_SCREEN-screen}"
     fi ;;
+  "agent explain")
+    [[ -z ${FAKE_LOG_STDIN-} ]] || printf 'explain-stdin %s\n' "$(readlink /proc/$$/fd/0)" >> "$FAKE_LOG"
+    sleep "${FAKE_EXPLAIN_SLEEP:-0}" >/dev/null 2>&1
+    [[ -z ${FAKE_EXPLAIN_BYTES-} ]] || head -c "$FAKE_EXPLAIN_BYTES" /dev/zero | tr '\0' ' '
+    printf '%s' "${FAKE_EXPLAIN-}"
+    printf '%s' "${FAKE_EXPLAIN_ERR-}" >&2
+    exit "${FAKE_EXPLAIN_RC:-0}" ;;
   "agent focus")
     if [[ ${FAKE_IGNORE_TERM-} == 1 ]]; then trap '' TERM; fi
     exec sleep "${FAKE_FOCUS_SLEEP:-0}" ;;
@@ -99,7 +106,7 @@ cat > "$tmp/bin/ssh" <<'FAKE'
 #!/bin/bash
 printf '%s\n' "$@" >> "$FAKE_LOG"
 printf 'ssh-pid %s\n' "$$" >> "$FAKE_LOG"
-[[ -n ${FAKE_SSH_RUN-} ]] || exit 0
+[[ -n ${FAKE_SSH_RUN-} ]] || exit "${FAKE_SSH_RC:-0}"
 sleep "${FAKE_SSH_SLEEP:-0}" >/dev/null 2>&1
 while [[ $# -gt 0 && $1 != -- ]]; do shift; done
 shift 2
@@ -279,7 +286,9 @@ reset() {
     FAKE_HC_SEND_OUT FAKE_HC_SEND_RC FAKE_HC_SEND_SLEEP FAKE_HC_READ_OUT FAKE_HC_READ_RC \
     FAKE_HC_INTERRUPT_OUT FAKE_HC_INTERRUPT_RC FAKE_HC_KILL_OUT FAKE_HC_KILL_RC \
     FAKE_APP_DO_ERROR FAKE_APP_DO_ERROR_ONCE FAKE_APP_PIDS \
-    FAKE_HC_IDLE FAKE_HC_READ_SLEEP FAKE_CLIENTS_FAIL FAKE_APP_STATUS_FAIL FAKE_APP_COMM
+    FAKE_HC_IDLE FAKE_HC_READ_SLEEP FAKE_CLIENTS_FAIL FAKE_APP_STATUS_FAIL FAKE_APP_COMM \
+    FAKE_EXPLAIN FAKE_EXPLAIN_ERR FAKE_EXPLAIN_RC FAKE_EXPLAIN_SLEEP FAKE_EXPLAIN_BYTES \
+    FAKE_LOG_STDIN FAKE_SSH_RC
   mkdir -p "$HOME/.config/herdr-app"
   rm -f -- "$HOME/.config/herdr-app/view.json"
   export FAKE_HC_SNAPSHOT='{"seq":1,"terminals":[]}'
@@ -1474,5 +1483,77 @@ out=$("${neither[@]}" app-list)
 check "102 demo app list with neither" jq -e '.sessions[0].kind == "app"' <<<"$out"
 out=$("${neither[@]}" demo off)
 check "102 demo off with neither" jq -e '.demo == false' <<<"$out"
+
+# 103: explain. Read-only, bounded, and only the matched rule's screen text.
+reset
+explain_ok='{"agent":"claude","state":"blocked","matched_rule":{"id":"perm","priority":900,"region":"prompt_box_body","state":"blocked"},"fallback_reason":null,"warning":null,"evaluated_rules":[{"id":"other","matched":false,"evidence":{"region_preview":"SECRET-OTHER"}},{"id":"perm","matched":true,"evidence":{"region_preview":"Allow edit?\n1. Yes\n"}}]}'
+out=$(FAKE_EXPLAIN=$explain_ok FAKE_LOG_STDIN=1 "$script" explain s1 w1:p1)
+check "103 local explain" jq -e '.ok and .agent == "claude" and .state == "blocked" and .rule == "perm" and .region == "prompt_box_body" and .evidence == "Allow edit?\n1. Yes" and .note == ""' <<<"$out"
+check "103 other rules' previews are not passed on" test -z "$(grep -F SECRET-OTHER <<<"$out")"
+check "103 named session passes --session" grep -qxF -- --session "$FAKE_LOG"
+check "103 local stdin is /dev/null" grep -qxF 'explain-stdin /dev/null' "$FAKE_LOG"
+reset
+FAKE_EXPLAIN=$explain_ok "$script" explain default w1:p1 >/dev/null
+check "103 default session has no --session" test -z "$(grep -xF -- --session "$FAKE_LOG")"
+out=$(FAKE_EXPLAIN='{"agent":"claude","state":"idle","matched_rule":null,"warning":"no screen"}' "$script" explain s1 w1:p1)
+check "103 no matched rule: state alone, note kept" jq -e '.ok and .rule == "" and .evidence == "" and .note == "no screen"' <<<"$out"
+
+reset
+out=$(FAKE_SSH_RUN=1 FAKE_EXPLAIN=$explain_ok "$script" --host h1 explain s1 w1:p1)
+check "103 remote explain" jq -e '.ok and .rule == "perm"' <<<"$out"
+check "103 remote went through ssh" grep -qxF h1 "$FAKE_LOG"
+out=$(FAKE_SSH_RC=255 "$script" --host h1 explain s1 w1:p1)
+check "103 remote unreachable" jq -e '.error == "h1 is unreachable"' <<<"$out"
+out=$("$script" --host h1 explain s1 w1:p1)
+check "103 remote empty answer" jq -e '.error == "unexpected output from herdr"' <<<"$out"
+
+reset
+out=$(FAKE_EXPLAIN_RC=1 FAKE_EXPLAIN_ERR='{"error":{"code":"agent_not_found","message":"agent target w1:p9 not found"}}' "$script" explain s1 w1:p9)
+check "103 herdr's own error" jq -e '.ok == false and .error == "agent target w1:p9 not found"' <<<"$out"
+out=$(FAKE_EXPLAIN_RC=1 FAKE_EXPLAIN_ERR='{"error":{"code":"x"}}' "$script" explain s1 w1:p1)
+check "103 error without a message" jq -e '.error == "herdr could not explain that agent"' <<<"$out"
+out=$(FAKE_EXPLAIN_RC=2 FAKE_EXPLAIN_ERR="error: unrecognized subcommand 'explain'" "$script" explain s1 w1:p1)
+check "103 old herdr" jq -e '.error == "this herdr cannot explain agents (needs 0.9.5 or later)"' <<<"$out"
+out=$(FAKE_EXPLAIN=$explain_ok FAKE_EXPLAIN_ERR='warning: SECRET-STDERR' "$script" explain s1 w1:p1)
+check "103 stderr noise on success" jq -e '.ok and .rule == "perm"' <<<"$out"
+check "103 stderr never shown" test -z "$(grep -F SECRET-STDERR <<<"$out")"
+out=$(FAKE_EXPLAIN_RC=3 FAKE_EXPLAIN_ERR='SECRET-STDERR' "$script" explain s1 w1:p1)
+check "103 unclassified exit" jq -e '.error == "herdr could not explain that agent"' <<<"$out"
+for body in '' '{"agent":"a","state":"idle"}{"agent":"b","state":"idle"}' '{"agent":"a","state":"idle"} junk' \
+    '{"agent":"","state":"idle"}' '{"agent":"a","state":3}'; do
+  out=$(FAKE_EXPLAIN=$body "$script" explain s1 w1:p1)
+  check "103 rejects [${body:0:24}]" jq -e '.error == "unexpected output from herdr"' <<<"$out"
+done
+out=$(FAKE_EXPLAIN=$explain_ok FAKE_EXPLAIN_BYTES=300000 "$script" explain s1 w1:p1)
+check "103 over the byte cap" jq -e '.error == "unexpected output from herdr"' <<<"$out"
+out=$(FAKE_EXPLAIN_SLEEP=6 timeout 15 "$script" explain s1 w1:p1)
+check "103 timeout" jq -e '.error == "timed out: explain"' <<<"$out"
+
+reset
+out=$("$script" explain 'bad name' w1:p1)
+check "103 bad session refused" jq -e '.error == "not a session name"' <<<"$out"
+out=$("$script" explain s1 '--help')
+check "103 bad pane refused" jq -e '.error == "not a pane id"' <<<"$out"
+check "103 nothing ran for bad arguments" test ! -s "$FAKE_LOG"
+
+esc=$(jq -n '{agent:"c",state:"blocked",matched_rule:{id:"r"},evaluated_rules:[{id:"r",matched:true,evidence:{region_preview:"\u001b[31mred\u001b[0m\u0007 ok\nnext"}}]}')
+out=$(FAKE_EXPLAIN=$esc "$script" explain s1 w1:p1)
+check "103 control characters dropped, newline kept" jq -e '.evidence == "[31mred[0m ok\nnext"' <<<"$out"
+long=$(jq -n '{agent:"c",state:"blocked",matched_rule:{id:"r"},evaluated_rules:[{id:"r",matched:true,evidence:{region_preview:([range(9)|"line\(.)"]|join("\n"))}}]}')
+out=$(FAKE_EXPLAIN=$long "$script" explain s1 w1:p1)
+check "103 cut to 8 lines" jq -e '(.evidence | split("\n") | length) == 8 and (.evidence | endswith("line7…"))' <<<"$out"
+wide=$(jq -n '{agent:"c",state:"blocked",matched_rule:{id:"r"},evaluated_rules:[{id:"r",matched:true,evidence:{region_preview:("x" * 700)}}]}')
+out=$(FAKE_EXPLAIN=$wide "$script" explain s1 w1:p1)
+check "103 cut to 600 characters" jq -e '(.evidence | length) == 601 and (.evidence | endswith("…"))' <<<"$out"
+
+reset
+"$script" demo on >/dev/null
+: > "$FAKE_LOG"
+out=$("$script" explain s1 w1:p1)
+check "103 demo explain is canned" jq -e '.ok and .state == "blocked" and (.evidence | contains("<b>x</b>"))' <<<"$out"
+out=$("$script" --host h1 explain s1 w1:p1)
+check "103 demo remote explain is canned" jq -e '.ok and .state == "blocked"' <<<"$out"
+check "103 demo ran nothing" test ! -s "$FAKE_LOG"
+"$script" demo off >/dev/null
 
 exit "$failed"

@@ -380,6 +380,22 @@ parts. The Quickshell runners run locally.
 Revert the PR. The feature is additive: a new subcommand, new model state and a
 new key. Nothing existing changes behaviour.
 
+## Implementation notes
+
+- **Step 1 deviation:** herdr 0.9.5 writes its error object to **stderr** and
+  exits 1, e.g. `{"error":{"code":"agent_not_found","message":"agent target
+  w4:x9 not found"}}`. The spec assumed stdout with exit 0, because the earlier
+  probe merged the two streams with `2>&1`.
+  - On a non-zero exit, `cmd_explain` now passes the capped stderr (2048
+    bytes) through the same jq program. Only `.error.message` is used, cleaned
+    and cut to 200 characters.
+  - Nothing else from stderr is shown. Case 103 checks this: "stderr never
+    shown" for noise on success and for an unclassified exit.
+  - The fake herdr writes `FAKE_EXPLAIN_ERR` to stderr to match.
+- **Step 1 check:** case 103 passed 32 of 32, and `shellcheck` is clean.
+  Checked live on p620: an unknown pane gives "agent target w4:x9 not found",
+  and an idle Claude pane gives `live_prompt_box` with evidence `❯`.
+
 ## Review triage
 
 - codex plan r1: 7 findings, verdict NOT READY (model not reported; agent-mcp CLI run; worktree unchanged before and after)
