@@ -255,6 +255,16 @@ today's behaviour (a click is needed after `p`).
 - **Consequence:** the plan's fix branches have nothing to fix in the VM.
   Steps 2–4 wait for the owner's decision; this is recorded as a deviation.
 
+- **Outcome (2026-12-10):**
+  - the owner approved continuing on the diagnosis;
+  - #29 closes as not reproduced on omarchy-edge `20261130-745271c`;
+  - steps 2–4 are not carried out, and no code changes;
+  - this branch lands the intent, spec and plan, with the diagnosis, so the
+    finding stays on record.
+
+  If the bug returns on a real host, reopen #29 and resume at step 2 with the
+  timeline above as the baseline.
+
 ## Review triage
 
 - codex plan r1: 5 findings (model not reported; agent-mcp CLI run)
