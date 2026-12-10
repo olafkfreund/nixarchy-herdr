@@ -198,8 +198,12 @@ without_herdr_env() {
   env "${unset[@]}" "$@"
 }
 
+# Read once per run (see the dispatcher), so the preflight and the command it
+# guards can never see two different answers.
+DEMO=
 demo_on() {
-  readable_file "$DEMO_FILE"
+  [[ -n $DEMO ]] || { readable_file "$DEMO_FILE" && DEMO=1 || DEMO=0; }
+  [[ $DEMO == 1 ]]
 }
 
 cmd_demo() {
@@ -234,6 +238,9 @@ DEMO
 
 require_tools() {
   command -v jq >/dev/null 2>&1 || die "jq is not installed"
+  # demo only flips its flag; with it on, every command answers from canned data.
+  [[ ${1-} == demo ]] && return 0
+  demo_on && return 0
   case ${1-} in
     app-*) command -v hc >/dev/null 2>&1 || die "could not read herdr-core" ;;
     list) return 0 ;;
