@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 30
 intent: intent/2026-12-10-30-shared-model.md
 ---
