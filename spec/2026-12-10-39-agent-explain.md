@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 39
 intent: intent/2026-12-10-39-agent-explain.md
 ---
