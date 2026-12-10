@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 30
 author: olafkfreund
 ---
@@ -60,7 +60,7 @@ Collection was deferred from #23 (U12).
 
 ## Open questions
 
-1. Is the gain worth a refactor of this size? On two monitors it saves two
+1. **Answered (owner approval, 2026-12-10): yes, do it.** Is the gain worth a refactor of this size? On two monitors it saves two
    subscriptions and two sets of polls, and ends the brief disagreement between
    bars. Proposed: yes, because the split also makes `HerdrModel` smaller and
    easier to test. The alternative is to close #30 as not worth it.
