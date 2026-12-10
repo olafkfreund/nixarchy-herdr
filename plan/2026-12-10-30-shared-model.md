@@ -5,7 +5,7 @@ spec: spec/2026-12-10-30-shared-model.md
 tiers:
   1: standard  # pure move of collection code into a per-model component, no logic change; the whole node suite must stay green unchanged except extraction paths
   2: heavy     # shared singleton with demand/lifecycle across surfaces (concurrency-like shared state); no single check covers every surface interaction
-  3: standard  # new node cases for demand and sharing
+  3: standard  # new node cases plus a headless two-model QML lifecycle test
   4: standard  # live checks in a microVM
   5: light     # README sentence and manifest version
 reviewers:
@@ -53,156 +53,238 @@ the 1,500-line model. It stays with the manager, who already holds that context.
   - sharing only the `hc events` reader;
   - moving view state into the store.
 
-## Plan-level decisions
+## Plan-level decisions (revised after Codex plan review r1)
 
 - **P1. Move first, without changing logic, by way of a component.** Step 1
   extracts the collection into `HerdrCollector.qml`, a plain component that each
-  `HerdrModel` instantiates as `collector`. This is the spec's "move-first commit
-  with no logic change": the behaviour is identical, with still one collection
-  per model. Step 2 turns that component into the `HerdrStore` singleton and
-  adds demand. That way the diff of step 2 is only the sharing logic.
-- **P2. Counts for demand.** `pollInterval()` uses `blockedCount` and
-  `workingCount`. Today these come from the surface's `rebuild()`. The store
-  computes its own over local plus local-app sessions (the bar scope), so its
-  poll rate does not depend on any one surface. Surfaces keep their own counts
-  for display.
-- **P3. Attention.** The store runs `updateAttention()` over everything it
-  holds: local, app, and remote while collected. `blinking(session, agent)` stays
-  keyed by `agentKey`, so every surface reads the same `attentionKey`.
+  `HerdrModel` instantiates as `collector`. Behaviour is identical: still one
+  collection per model. Step 2 turns it into the `HerdrStore` singleton and adds
+  demand. Step 1 keeps every *behavioural* assertion. Test fixtures, access paths
+  and file lists do change (see step 1, Tests).
+- **P2. What stays per surface.** Everything computed over a surface's scope in
+  `rebuild()` stays in `HerdrModel`:
+  - `sessions`, `navRows`;
+  - the display counts (`runningCount`, `agentCount`, `blockedCount`,
+    `doneCount`, `workingCount`);
+  - **`unreadableCount`**, which counts the remote rows of a remote view, so the
+    menu must never change the bar's tooltip.
+
+  The store keeps its own *demand counts* (blocked and working over local plus
+  local-app sessions), only for `pollInterval()`.
+- **P3. Attention.** The store runs `updateAttention()` over everything it holds
+  (local, app, and remote while collected). `blinking()` stays keyed by
+  `agentKey`, so every surface reads one `attentionKey`.
+- **P4. Interfaces across the boundary.**
+  - **Collector/store → model:**
+    - `signal changed()` after every successful applier;
+    - `signal listCompleted()` after **every** local list completion, success or
+      failure. The model connects it to its text-scale retry
+      (`if (textMissing) textFileChanged()`), which stays in the model. That keeps
+      `tests/ui-model.cjs:226`'s retry-before-parse behaviour, now asserted on
+      the handler;
+    - `signal hostsChanged()`.
+  - **Model → collector/store:**
+    - `refresh()`, and `settle()` (which restarts its `settleTimer`; it replaces
+      the model's direct `settleTimer.restart()` at lines 302 and 319);
+    - `appRunList()`.
+  - **Moves with collection:** `script` (a property, set from the model in
+    step 1 and from `Quickshell.shellDir` in step 2), `storeResult`,
+    `startFailed`, `finishRun`, `complete`, and the pure helpers `agentWants`,
+    `agentKey`, `sessionKey`.
+
+    The model keeps forwarding functions with the same names for every one that
+    `Card.qml`, `Menu.qml`, `Panel.qml` or the model itself calls: `refresh`
+    (`Card.qml:119`, `Menu.qml:85`, `Panel.qml:270`), `agentKey`, `agentWants`,
+    `blinking`.
+  - **Writable properties:** the tuning properties (`appCoalesceMs`,
+    `appWatchdogMs`, `appBackoffMs`) and the state that tests write (`appStale`)
+    live on the collector/store. In step 1 they are reached as `m.collector.x`,
+    and in step 2 as `HerdrStore.x`. The model exposes read-only bindings for
+    display.
+- **P5. Remote app scope.**
+  - The store's `appRunList()` uses `app-list --remote` exactly when
+    `anyRemoteOpen` is true, and tags the process with `remote`.
+  - `applyAppList` keeps `appHostSessions` only from a reply tagged `remote`,
+    and only while `anyRemoteOpen` is still true. Otherwise it clears them.
+  - When `anyRemoteOpen` turns true while a local-only app-list is in flight,
+    `appDirty = true`, so a remote read follows at once.
+  - When it turns false: `appHostSessions = []` and `remoteGen++`. A late remote
+    reply carries an old `remoteGen`, so it can still update local app rows but
+    never brings host rows back.
+- **P6. Opening and attaching.**
+  - `attach(token, remote, opened)` registers the current `opened` atomically.
+    It is called from `Component.onCompleted` after the token exists.
+  - **Any** consumer turning open (in `attach` or `setOpened`) runs `refresh()`
+    at once (local list plus app-list), as today's `onOpenedChanged` does per
+    model (lines 228, 1324).
+  - A **remote** consumer turning open also resets `hostState` (on each remote
+    opening, as today) and marks in-flight host polls to restart.
+  - `attach` ends with the model's own `rebuild()`, so a new surface draws the
+    cached rows at once.
+  - **Poll timer:** it runs while any non-remote consumer is attached, or while
+    any consumer is open. A machine with only the menu has no periodic local poll
+    while the menu is closed, as today (line 1502).
+- **P7. Teardown on last detach.**
+  - The store sets `active = false` and stops every timer (poll, coalesce,
+    watchdog, retry, backoff, settle).
+  - It sets `running = false` on the list, subscription, app-list and host
+    processes, and bumps `pollGen`, `appGen` and `remoteGen`.
+  - `appSubExited`, `nextBackoff`/`appBackoff`, the dirty re-run in
+    `applyAppList`, and `finishRun`'s `restartPending` all return early when
+    `!active`, so no late completion restarts anything.
+  - `attach` after that sets `active = true`, calls `appStart()` and refreshes.
+  - Every detach also keeps `HerdrActions.unregister` (line 1473).
 
 ## Steps
 
-1. **Move (no logic change).** New file `HerdrCollector.qml`
-   (rooted in an `Item` with `visible: false`, as `HerdrModel` is, so it can hold `Process` and `Timer` children). Move these from `HerdrModel.qml`:
-   - **properties** (lines 80–195, collection only):
-     - `localSessions`, `hostNames`, `hostSessions`, `hostState`;
-     - `reachable`, `errorText`, `hiddenSessions`, `unreadableCount`, `pollGen`;
-     - all the `app*` data and tuning properties (141–164);
-     - `attentionKey`, `blinkExpired`, `wantingBefore`, `attentionPrimed`;
-   - **functions**:
-     - `refresh`, `storeResult` / `finishRun` / `complete` for the list and host
-       processes;
-     - `stateOfHost`, `applyHostPayload`, `applyPayload`, `applyHosts`,
-       `parseHosts`, `pollInterval`;
-     - `appStart`, `appLine`, `appRunList`, `appSubDown`, `nextBackoff`,
-       `appSubExited`, `appSubStartFailed`, `applyAppList`;
-     - `updateAttention`, and the blink `Timer` at line 1038;
-   - **objects**:
-     - the `hostsFile` `FileView`;
-     - `hostPolls`, `listProc`, `appSubProc`, `appListProc`;
-     - `appCoalesce`, `appWatchdog`, `appRetry`, `appBackoff`, `settleTimer`;
-     - the poll `Timer` (1372–1507).
+1. **Move (no behaviour change).**
+   - Create `HerdrCollector.qml`, rooted in an `Item` with `visible: false`, as
+     `HerdrModel` is, so it can hold `Process` and `Timer` children.
+   - Move into it from `HerdrModel.qml`:
+     - **data:** `localSessions`, `hostNames`, `hostSessions`, `hostState`,
+       `reachable`, `errorText`, `hiddenSessions`, `pollGen`, the `app*`
+       data and tuning properties (lines 141–164), and the attention state;
+     - **functions:** `refresh`, `storeResult`, `startFailed`, `finishRun`,
+       `complete`, `stateOfHost`, `applyHostPayload`, `applyPayload` (without
+       the text retry, per P4), `applyHosts`, `parseHosts`, `pollInterval`,
+       the `app*` functions, `updateAttention`, `agentWants`, `agentKey` and
+       `sessionKey`;
+     - **objects:** the blink `Timer` (line 1038), the `hostsFile` `FileView`,
+       and every process and timer at lines 1372–1507.
 
-   The collector gets `property var view` (the owning model) for what it reads
-   today through `root`: `opened`, `remote`, the counts, `rebuild()`.
-   `HerdrModel` adds `HerdrCollector { id: collector; view: root }` and readonly
-   aliases or bindings for every moved public property. Inside the model, calls
-   become `collector.x()`.
+     `unreadableCount` and the display counts stay (P2).
+   - The collector gets `property var view` (the owning model) for `opened`,
+     `remote` and `rebuild()`, plus the P4 signals. Its `script` is bound to the
+     model's.
+   - The model:
+     - instantiates `HerdrCollector { id: collector; view: root; script: root.script }`;
+     - adds `readonly property var x: collector.x` for every displayed moved
+       property;
+     - forwards the functions listed in P4;
+     - calls `collector.settle()` instead of `settleTimer.restart()`;
+     - connects `onListCompleted` to its text retry.
 
-   Tests: `session-actions.cjs` and `ui-model.cjs` extract functions from the
-   concatenation of `HerdrModel.qml` and `HerdrCollector.qml`. Nothing else
-   changes. `qml-load.sh` adds the new file.
+   **Tests (step 1):**
+   - **`tests/session-actions.cjs`:** two VM contexts.
+     - The **collector context** is built from `HerdrCollector.qml`'s functions,
+       with stubs for `view` (`opened`, `remote`, `rebuild`), processes and
+       timers.
+     - The **model context** is built from `HerdrModel.qml`, with a `collector`
+       stub that records calls.
 
-   → verify: the full node suite, `tests/herdr-sessions.sh`,
-   `tests/qml-load.sh`, and `tests/app-subscription.sh` all pass, with no test
-   assertion changed (only extraction paths). On the host, `pgrep -c -f 'hc events'`
-   is still one per surface, because the behaviour is unchanged.
+     Each function is extracted from its own file, so the model's `refresh()`
+     forwarder never shadows the real one. Each existing assertion runs against
+     the context that now holds its function. The assertions stay unchanged.
+   - **`tests/ui-model.cjs:226`:** assert the retry in the model's
+     `listCompleted` handler.
+   - **`tests/app-subscription.sh`, `tests/text-scale.sh`, `tests/unload.sh`:**
+     add `HerdrCollector.qml` to the copied file list, and its `qmldir` line.
+   - **`tests/app-subscription.qml`:** set the tuning properties and `appStale`
+     on `m.collector`.
+   - **`tests/qml-load.sh`:** add the file.
+
+   → verify: the node suite, `tests/herdr-sessions.sh`, `tests/qml-load.sh`,
+   `tests/app-subscription.sh`, `tests/text-scale.sh` and `tests/unload.sh` all
+   pass.
 
    Traps:
-   - A QML alias cannot point into a child's property before the child exists. Use
-     `readonly property var x: collector.x` bindings, not aliases, for anything
-     read during construction.
-   - `Card.qml` and `Menu.qml` call model functions by name (`panel.refresh()`,
-     …), so keep forwarding functions on the model for every moved function they
-     call. Grep `panel\.` and `model\.` in `Card.qml`, `Menu.qml` and `Panel.qml`
-     first.
+   - Use bindings, not aliases, for children's properties read during
+     construction.
+   - Grep `panel\.`, `herd\.` and `model\.` in `Card.qml`, `Menu.qml` and
+     `Panel.qml` for every function called from outside, and forward each one.
    - Commit with `git commit -F -`.
 
 2. **Share (heavy).**
-   - Rename `HerdrCollector.qml` to `HerdrStore.qml`, add `pragma Singleton`, root
-     `Singleton`, and register `singleton HerdrStore 1.0 HerdrStore.qml` in
-     `qmldir`.
-   - Replace `view` with consumers:
+   - `git mv HerdrCollector.qml HerdrStore.qml`, add `pragma Singleton`, root
+     `Singleton`, and `singleton HerdrStore 1.0 HerdrStore.qml` in `qmldir`.
+   - Replace `view` with consumers, per P5–P7:
 
      ```qml
-     property var consumers: ({})   // token -> {remote, opened}
-     function attach(token, remote)
+     property var consumers: ({})            // token -> {remote, opened}
+     property bool active: false
+     function attach(token, remote, opened)
      function setOpened(token, opened)
      function detach(token)
-     readonly property bool anyAttached, anyOpen, anyRemoteOpen  // recomputed on each change
-     signal changed()  // emitted after every applier
+     readonly property bool anyAttached, anyOpen, anyRemoteOpen, anyLocalAttached
+     signal changed(); signal listCompleted(); signal hostsChanged()
      ```
 
-   - Demand per the approved decisions. `refresh()` checks `anyOpen` and
-     `anyRemoteOpen` instead of `opened` and `remote`.
-   - When `anyRemoteOpen` changes:
-     - to true: `hostState = {}`, mark in-flight host polls to restart, refresh;
-     - to false: `pollGen++`, stop host polls.
+   - `refresh()`, `finishRun()` and `appRunList()` read `anyOpen` and
+     `anyRemoteOpen` instead of `view.opened` and `view.remote`.
+   - The model:
+     - `Component.onCompleted`: register with `HerdrActions`, then
+       `HerdrStore.attach(ownerToken, remote, opened)`, then `rebuild()`;
+     - `onOpenedChanged`: `HerdrStore.setOpened(ownerToken, opened)` before the
+       view half (cursor, `closeConfirm`, `claimActions`, `actionError`);
+     - `Component.onDestruction`: `HerdrStore.detach(ownerToken)` and
+       `HerdrActions.unregister(ownerToken)`;
+     - a `Connections` to `HerdrStore` for `changed` (rebuild), `listCompleted`
+       (text retry) and `hostsChanged`;
+     - its bindings point at `HerdrStore.x`.
+   - Update `Menu.qml:17`'s comment: the menu shares the store and still works
+     without the bar widget.
+   - Test fixtures: `app-subscription.qml` sets `HerdrStore.x`. The three runners
+     copy `HerdrStore.qml` and register it as a singleton in their `qmldir`.
 
-     This is the remote half of today's `onOpenedChanged` (lines 1314–1340).
-   - `appStart()` runs on the first attach. When the last consumer detaches, it
-     stops the subscription and the timers.
-   - Store counts per P2; attention per P3.
-   - `HerdrModel`:
-     - `Component.onCompleted` (1469): `HerdrStore.attach(ownerToken, remote)`;
-     - `onOpenedChanged`: `HerdrStore.setOpened(ownerToken, opened)`. The view half
-       stays: cursor, `closeConfirm`, `claimActions`, `actionError`;
-     - `onDestruction`: `HerdrStore.detach(ownerToken)`;
-     - `Connections { target: HerdrStore; function onChanged() { root.rebuild() } }`;
-     - after attaching, run `rebuild()` once, so a new surface draws the current
-       data at once.
+   → verify: everything from step 1, plus step 3.
 
-   → verify: the node suite plus step 3's new cases; `tests/qml-load.sh`.
+3. **Tests for sharing.**
+   - **Node** (`session-actions.cjs`, a store context):
+     - an already-open attach refreshes at once;
+     - a bar opening while another bar is open refreshes, and changes the poll
+       interval to 3 s;
+     - a remote open resets `hostState` each time, and starts host polls;
+     - closing the last remote consumer stops them, bumps `pollGen` and
+       `remoteGen`, and clears `appHostSessions`;
+     - the `--remote` argument follows `anyRemoteOpen`, and a remote open during
+       a local app-list sets `appDirty`;
+     - a late remote reply after close keeps no host rows;
+     - after the last detach, a late completion, exit or backoff starts nothing;
+     - `unreadableCount` stays per model.
+   - **New headless QML test** `tests/shared-store.qml` with
+     `tests/shared-store.sh`, modelled on `app-subscription.sh` with the fake
+     `hc`. It creates **two real `HerdrModel`s** (one bar, one remote, already
+     open). It checks:
+     - one `hc events` start (counted by the fake);
+     - both models show the same `appErrors` after one app-list reply;
+     - one unreadable remote session raises the menu model's `unreadableCount`
+       only;
+     - destroying the open remote model while the bar survives drops the store to
+       the bar's poll rate;
+     - destroying both during an in-flight app-list, delivering its late reply and
+       waiting past `appBackoffMs` × 2 starts no process;
+     - re-creating a model restarts collection, and it shows the cached rows at
+       once.
 
-   Traps:
-   - The `ownerToken` from `HerdrActions.register` is reused as the store token.
-     It is unique per model.
-   - A model destroyed while `opened` must still `detach`, or the store polls at
-     3 s forever.
-   - `settleTimer` (after an action) now refreshes the shared store. That is fine,
-     and the other surfaces get the update as well.
-   - `Menu.qml:17`'s comment is updated: the menu now shares the store, and still
-     works without the bar widget.
+   → verify: `node tests/session-actions.cjs`, `bash tests/shared-store.sh`, and
+   the full suite.
 
-3. **Tests for sharing** (`tests/session-actions.cjs`, a new section; use a
-   fake store context built from `HerdrStore.qml`'s functions):
-   - two attaches, then one `appStart` and one list process (count the starts on
-     a fake `Process`);
-   - a remote consumer: open starts host polls; closing the last remote stops them
-     and bumps `pollGen`; a non-remote consumer opening starts none;
-   - detaching the first-attached consumer keeps collection;
-   - detaching the last stops the subscription;
-   - one `applyAppList` updates `appErrors` and `appErrorCount`, seen by two
-     models' bindings;
-   - `pollInterval` follows `anyOpen` and the store counts.
-
-   → verify: `node tests/session-actions.cjs` and the full suite.
-
-4. **Live checks (microVM, `nixarchy-desktop`).** First check whether the
-   template can run two outputs (QEMU `-device virtio-gpu` heads, or Hyprland
-   `hyprctl output create headless`).
+4. **Live checks (microVM, `nixarchy-desktop`).** First establish whether the VM
+   can run **two outputs** (QEMU heads, or `hyprctl output create headless`).
    - **With two outputs:**
-     - `pgrep -c -f 'hc events'` is 1 with two bars and the menu open;
-     - both badges change together on an OSC 7501 status change;
+     - `pgrep -c -f 'hc events'` is 1 with two bars and the menu;
+     - both bars show the same rows and badge after an OSC 7501 change;
+     - removing one output keeps the other bar updating.
+   - **If two outputs cannot be had:** those three outcomes stay **pending**, and
+     the PR and this plan say so. Nothing is claimed as passed, and no check runs
+     on the host.
+   - **Always:**
+     - **menu without the bar:** remove the widget from the VM's `shell.json`,
+       restart, summon the menu: rows and actions work;
      - the menu's cursor and confirm are independent of the dropdown's;
-     - removing one output (`hyprctl output remove`) keeps the other bar
-       updating.
-   - **With one output only:** the same checks with one bar plus the menu, and
-     the limit recorded here.
-   - Always:
-     - the #34 config-error line still shows and clears;
-     - Enter on an agent and the sub-agent peek still work;
-     - a `herdr.json` host appears only in the menu, and there is no ssh after
-       the menu closes (`pgrep -f 'herdr-sessions --host'` is empty);
-     - the demo rows show.
+     - the #34 config-error line still shows and clears, and Enter and the
+       sub-agent peek still work;
+     - a `herdr.json` host shows in the menu only; after the menu closes,
+       `pgrep -f 'herdr-sessions --host'` is empty;
+     - demo rows show.
 
-   Record the results here, then stop and remove the VM.
+   Record the results here; stop and remove the VM.
 
-   → verify: every item above is recorded with its evidence.
+   → verify: every item above is recorded with its evidence, and anything pending
+   is labelled pending.
 
-5. **`README.md`:** one sentence in the architecture or "How it works" part, saying
-   that all bars and the menu share one collection.
-   **`manifest.json`:** `1.5.0`.
+5. **`README.md`:** one sentence saying that all bars and the menu share one
+   collection. **`manifest.json`:** `1.5.0`.
 
    → verify: the full suite:
 
@@ -211,14 +293,14 @@ the 1,500-line model. It stays with the manager, who already holds that context.
    bash tests/herdr-sessions.sh
    shellcheck bin/herdr-sessions bin/herdr-menu-keys
    bash tests/qml-load.sh
-   bash tests/app-subscription.sh
+   for t in app-subscription text-scale unload shared-store; do bash tests/$t.sh; done
    ```
 
 ## Tests
 
-- All existing node, shell and QML-load tests pass at the end of step 1 with only
-  extraction changes, and at the end of step 2.
-- The new sharing cases in step 3.
+- All existing behavioural assertions pass at the end of step 1 (fixtures and
+  access paths adapted) and at the end of step 2.
+- The new node cases and `tests/shared-store.sh` in step 3.
 - The microVM checks in step 4. CI is green.
 
 ## Rollback
@@ -227,3 +309,13 @@ Revert the PR, which brings back one model per surface. The two commits (move,
 share) can be reverted separately if only the sharing misbehaves.
 
 ## Review triage
+
+- codex plan r1: 7 findings (model not reported; agent-mcp CLI run)
+- codex plan r1 F1 [blocker] `unreadableCount` is per view (remote rows) but would move into shared state => fixed: P2 keeps it, and the display counts, in the model; the store has its own demand counts; tested in shared-store
+- codex plan r1 F2 [blocker] "only extraction paths change" was impossible: forwarder shadowing, the text retry assertion, runner file lists, writable fixture properties => fixed: step 1 Tests spell out two VM contexts, the assertion moved to the handler, the runners' file lists, and `m.collector` / `HerdrStore` fixture paths; the promise is now "behavioural assertions unchanged"
+- codex plan r1 F3 dependencies across the boundary (text retry on every completion, script, startFailed, agentWants/agentKey, settleTimer) => fixed: P4 interfaces (`listCompleted`, `settle()`, helpers move, forwarders)
+- codex plan r1 F4 attach lost the initial `opened`, and a bar opening did not refresh at once => fixed: P6 `attach(token, remote, opened)` atomically; any opening refreshes; tests for an already-open attach, a second bar opening, and destroying an open remote
+- codex plan r1 F5 the remote app-list path (`--remote`, host rows, in-flight scope change, late replies) and the hostState reset rule were unspecified => fixed: P5 (`--remote` follows `anyRemoteOpen`, a tagged reply, `appDirty` on scope change, `remoteGen`); hostState resets on each remote opening
+- codex plan r1 F6 last-detach teardown could be restarted by late work, and node fakes cannot prove the QML lifecycle => fixed: P7 `active` guard on every restart path; the headless `tests/shared-store.qml` exercises detach during work, a late reply, waiting past backoff, and reattach
+- codex plan r1 F7 the one-output fallback and the host check could not prove the outcomes => fixed: two-output outcomes stay pending if not possible; no host check; a menu-without-bar case added
+- codex plan r1 claim: only extraction paths change in step 1 => refuted by codex; accepted (F2)
