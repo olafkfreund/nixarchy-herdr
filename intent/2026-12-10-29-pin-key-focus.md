@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 29
 author: olafkfreund
 ---
@@ -52,7 +52,7 @@ in place for a fix.
 
 ## Open questions
 
-1. If Hyprland gives no reliable way for a layer surface to take focus as the
+1. **Answered (owner approval, 2026-12-10): the proposed hint.** If Hyprland gives no reliable way for a layer surface to take focus as the
    dropdown closes, what is acceptable instead? Proposed: one short hint on the
    card after a key pin ("click to use keys"), and the issue stays open with the
    finding. The alternative is to close it as an upstream limitation with no
