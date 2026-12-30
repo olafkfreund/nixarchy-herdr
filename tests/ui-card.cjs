@@ -12,7 +12,7 @@ const panel = {
   sessionAt() { return this.session; }, agentAt: () => ({ pane: 't2' }), focusAgent: rec('focus'),
   openSession: rec('open'), askKill: rec('kill'), askDelete: rec('delete'), close: rec('close'),
   togglePin: rec('pin'), refresh: rec('refresh'), requestNew: rec('new'), requestPrompt: rec('prompt'),
-  requestInterrupt: rec('interrupt'), requestExplain: rec('explain'), requestPeek: rec('peek'), textBigger: rec('bigger'), textSmaller: rec('smaller'),
+  requestInterrupt: rec('interrupt'), requestExplain: rec('explain'), requestPeek: rec('peek'), hostsRequested: rec('hosts'), textBigger: rec('bigger'), textSmaller: rec('smaller'),
   textReset: rec('reset'),
 };
 const ctx = {
@@ -33,7 +33,7 @@ const key = (t, mods = 0) => { calls.length = 0; ctx.handleTextKey(t, mods); ret
 // key routing
 for (const [t, want] of [['+', 'bigger'], ['=', 'bigger'], ['-', 'smaller'], ['0', 'reset'],
                          ['o', 'open'], ['p', 'pin'], ['r', 'refresh'], ['n', 'new'], ['a', 'prompt'],
-                         ['i', 'interrupt'], ['w', 'explain'], ['v', 'peek'], ['/', 'filter'], ['K', 'kill']]) {
+                         ['i', 'interrupt'], ['w', 'explain'], ['v', 'peek'], ['m', 'hosts'], ['/', 'filter'], ['K', 'kill']]) {
   assert.equal(key(t), want, t);
   assert.equal(key(t, ctx.Qt.ShiftModifier), want, `shift ${t}`);
   assert.equal(key(t, ctx.Qt.AltModifier), '', `alt ${t}`);
@@ -152,5 +152,16 @@ assert.ok(source.indexOf('id: staleBox') < source.indexOf('id: configBox') &&
   for (const [what, text] of [['README', readme.slice(readme.indexOf('### Filtering'))], ['sheet', sheet.slice(sheet.indexOf('Filter line'))]])
     assert.match(text, /^(\| `Esc` \| |ESCAPE +→ )Close the output shown by `?v`?, or clear the filter/m, `${what}: Esc in the filter line`);
   assert.match(sheet, /^PAGE UP {2}\/ {2}PAGE DOWN +→/m);
+}
+// the host page's keys are in the README and in the printed sheet (#46)
+{
+  const readme = fs.readFileSync(`${__dirname}/../README.md`, 'utf8').split('### Your hosts (after `m`)')[1].split('\n### ')[0];
+  const sheet = require('node:child_process').execFileSync('bash', [`${__dirname}/../bin/herdr-menu-keys`, '--print'], { encoding: 'utf8' });
+  const hosts = sheet.split('── Hosts (after m)')[1].split('\n── ')[0];
+  for (const [k, sheetKey] of [['Enter', 'RETURN'], ['t', 't'], ['n', 'n'], ['x', 'x'], ['r', 'r'], ['Esc', 'ESCAPE']]) {
+    assert.ok(readme.includes(`| \`${k}\` |`), `README: ${k}`);
+    assert.ok(new RegExp(`^${sheetKey} +→ `, 'm').test(hosts), `sheet: ${sheetKey}`);
+  }
+  assert.match(sheet, /^m +→ /m);
 }
 console.log('ui-card ok');

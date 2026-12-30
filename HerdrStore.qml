@@ -651,6 +651,11 @@ Singleton {
 
   // Shape-checked here as well as in the script: a name that is not a host
   // name is dropped rather than passed on, and counted: it is never repeated.
+  // A name every object has ("constructor") would read as recorded state.
+  function validHostName(name) {
+    return typeof name === "string" && /^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(name) && ({})[name] === undefined
+  }
+
   function parseHosts(text) {
     if (text.trim() === "") return { hosts: [], error: "" }
     var data
@@ -662,9 +667,7 @@ Singleton {
     if (!Array.isArray(list)) return { hosts: [], error: "herdr.json: hosts must be a list" }
     var out = [], bad = 0
     for (var i = 0; i < list.length; i++) {
-      // A name every object has ("constructor") would read as recorded state.
-      if (typeof list[i] !== "string" || !/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(list[i])
-          || ({})[list[i]] !== undefined) bad++
+      if (!validHostName(list[i])) bad++
       else if (out.indexOf(list[i]) < 0) out.push(list[i])
     }
     return { hosts: out, error: bad === 0 ? ""

@@ -829,6 +829,9 @@ Item {
     promptRequested()
   }
 
+  // For `m`: only the menu connects it, because only the menu shows other hosts.
+  signal hostsRequested()
+
   // An agent in the middle of something, or one herdr cannot read. Typing into
   // it interleaves with its own output, so the menu asks before sending.
   function agentBusy(status) {

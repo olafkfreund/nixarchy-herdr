@@ -61,6 +61,9 @@ line reads "waiting N s · Esc cancels". The text crosses the panel and
 ssh on stdin, but it is an argument to `herdr agent prompt`, so a local
 process list shows it while the prompt waits.
 
+**Your hosts** have a page of their own: press `m` to see how each one is, and to
+add or remove one ([below](#your-hosts-after-m)).
+
 **Other hosts** are polled only while the menu is open, over ssh, and a host
 that does not answer never delays the rest. Nothing is installed on them.
 
@@ -103,6 +106,7 @@ Menu only:
 | --- | --- |
 | `n` | New session on the host under the cursor: `name` or `name /absolute/dir` |
 | `a` | Prompt the agent under the cursor |
+| `m` | Your hosts: see how they are, add and remove them (see below) |
 
 Dropdown panel only:
 
@@ -118,6 +122,27 @@ which going to it would end. It is read again only when you press `v` again.
 
 `PageUp`, `PageDown` and the mouse wheel scroll. Moving to another row or `Esc` closes it.
 On a pinned panel, remember that others can see it in a screen share.
+
+### Your hosts (after `m`)
+
+Your hosts come first, each with its herdr version and whether its herdr config is valid,
+or why it did not answer. Below them are machines you could add, from your `~/.ssh/config`,
+Tailscale, `herdr machine list` and `hc machine ls`. A suggested machine is contacted only
+when you test it, or after you add it.
+
+| Key | Does |
+| --- | --- |
+| `↓` / `j`, `↑` / `k` | Next or previous line |
+| `Enter` | Add the suggestion, or test the host again |
+| `t` | Test the selected machine |
+| `n` | Type a name to add |
+| `x` | Remove the host from your list; asks first, and changes nothing on that machine |
+| `r` | Look for suggestions and test your hosts again |
+| `Esc` | Back to the sessions |
+
+If it says **ssh login refused** or **host key not accepted**, run `ssh <name>` once in a
+terminal: the menu cannot answer ssh's questions, and it never accepts a new host key on
+its own. If your ssh config accepts new keys by itself, that applies here too.
 
 ### Filtering (after `/`)
 
@@ -423,14 +448,18 @@ o.bind("SUPER + SHIFT + H", "Herdr sessions menu", "omarchy-shell shell toggle n
 hyprctl reload
 ```
 
-List other machines, by the names your `~/.ssh/config` knows them as:
+Add your other machines with `m` in the menu. They are kept in
+`~/.config/omarchy/herdr.json`, by the names your `~/.ssh/config` knows them as, and you
+can edit that file yourself as well:
 
 ```json
 { "hosts": ["razer"] }
 ```
 
-in `~/.config/omarchy/herdr.json`. The file is watched, so an edit applies
-while the menu is open. No file means this machine only.
+The file is watched, so an edit applies while the menu is open. No file means this machine
+only. The menu changes only `hosts` in it and keeps everything else, but the layout of the
+file can change, and of two settings with the same name only the last stays. It leaves the
+file alone, and says why, when it is empty, not valid, read-only or managed by NixOS.
 
 **This machine** needs `herdr`, `jq`, `hyprctl`, `xdg-terminal-exec` (or
 `foot`) and `ss` from iproute2, which the kill button uses to find
@@ -464,10 +493,10 @@ the moment it is drawn. While a list is being built, the snapshots sit briefly
 in a private (mode 700) directory under `$XDG_RUNTIME_DIR` (or `/tmp`), which is removed
 when the refresh ends, locally or on another host. No prompt or reply is stored.
 
-It can create two files, both under `~/.cache/omarchy-herdr`. The demo flag
-exists only if you turned demo mode on, and `text-scale` holds the text size
-once you change it. Neither holds anything about you, but both outlive the
-plugin:
+It can create three files under `~/.cache/omarchy-herdr`. The demo flag
+exists only if you turned demo mode on, `text-scale` holds the text size
+once you change it, and `hosts.lock` is empty and keeps two changes to your host
+list apart. None holds anything about you, but all outlive the plugin:
 
 ```bash
 rm -rf ~/.cache/omarchy-herdr

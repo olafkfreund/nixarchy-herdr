@@ -138,7 +138,7 @@ assert.match(source, /watchChanges: true[^]*?onFileChanged: root\.textFileChange
 console.log('PASS: text steps clamp, never drift, ignore garbage and do not write on load');
 
 // herdr.json (#42)
-fn('parseHosts'); fn('agentBusy');
+fn('validHostName'); fn('parseHosts'); fn('agentBusy');
 for (const [text, hosts, error] of [
   ['', [], ''], ['  \n', [], ''], ['{}', [], ''], ['{"hosts":[]}', [], ''],
   ['{"hosts":["a","b.c","a"]}', ['a', 'b.c'], ''],

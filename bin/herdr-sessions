@@ -17,6 +17,10 @@
 #                 start a session that does not exist yet, opened in dir
 #   prompt <name> <pane>
 #                 send stdin to that agent, wait for it, print what it shows
+#   hosts-add <h>, hosts-remove <h>
+#                 change the list of other machines in herdr.json
+#   hosts-suggest names this machine knows that are not in that list
+#   health        the version of herdr and whether its config is valid
 #   --host <h> <command>
 #                 run any of the above against another machine over ssh
 #   demo on|off   invented sessions instead of yours, for screenshots
@@ -79,7 +83,7 @@ LIST_BUDGET=6
 SNAPSHOT_JOBS=4
 PROC=${HERDR_TEST_PROC:-/proc}
 
-RUN_DIR="" ; JOB_PIDS=()
+RUN_DIR="" ; JOB_PIDS=() ; HOSTS_NEW=""
 run_dir_init() {               # idempotent; called by cmd_list and cmd_list_remote
   [[ -n $RUN_DIR ]] && return 0
   local base=${XDG_RUNTIME_DIR:-/tmp}
@@ -101,6 +105,7 @@ run_dir_cleanup() {
   # ${a[@]+...}: bash 4.3 treats an empty array as unset under set -u.
   for p in ${JOB_PIDS[@]+"${JOB_PIDS[@]}"}; do kill_tree "$p"; done
   for p in ${JOB_PIDS[@]+"${JOB_PIDS[@]}"}; do wait "$p" 2>/dev/null || true; done
+  [[ -z $HOSTS_NEW ]] || rm -f -- "$HOSTS_NEW"
   [[ -n $RUN_DIR ]] && rm -rf -- "$RUN_DIR"
 }
 
@@ -158,6 +163,15 @@ readable_file() {
 # its destination, so they get the same shape check as session names.
 valid_host() {
   [[ "${1-}" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$ ]]
+}
+
+# The same names HerdrStore.parseHosts takes: none that every JavaScript
+# object has, because the store keeps what it knows of a host under its name.
+valid_listed_host() {
+  valid_host "${1-}" || return 1
+  case $1 in
+    constructor|hasOwnProperty|isPrototypeOf|propertyIsEnumerable|toLocaleString|toString|valueOf) return 1 ;;
+  esac
 }
 
 # The only way anything reaches another machine. ssh joins its arguments into
@@ -245,7 +259,8 @@ require_tools() {
   demo_on && return 0
   case ${1-} in
     app-*) command -v hc >/dev/null 2>&1 || die "could not read herdr-core" ;;
-    list) return 0 ;;
+    list|hosts-*) return 0 ;;
+    health) [[ -n $HOST ]] || command -v herdr >/dev/null 2>&1 || die "herdr is not installed" ;;
     *) command -v herdr >/dev/null 2>&1 || die "herdr is not installed" ;;
   esac
 }
@@ -846,22 +861,28 @@ ssh_reason() {
   esac
 }
 
-cmd_list_remote() {
-  local windows pid rc=0 raw
+# remote_script <arguments>: runs this script on the host, with its answer in
+# $RUN_DIR/remote.out. What that says is for the caller to check.
+remote_script() {
+  local pid rc=0
   local -a SSH_OPTS
   run_dir_init || die "could not make a temporary directory"
   ssh_options
   (
     ulimit -f "$((TOTAL_BYTE_CAP / 1024 + 1))" || exit 1
-    exec timeout -k 1 8 ssh "${SSH_OPTS[@]}" -- "$HOST" "bash -s -- list --no-windows"
+    exec timeout -k 1 8 ssh "${SSH_OPTS[@]}" -- "$HOST" "bash -s -- $1"
   ) < "$SCRIPT" > "$RUN_DIR/remote.out" 2> "$RUN_DIR/remote.err" &
   pid=$!
   JOB_PIDS+=("$pid")
   wait "$pid" || rc=$?
   JOB_PIDS=()
-  raw="$RUN_DIR/remote.out"
-  (( $(stat -c %s -- "$raw") <= TOTAL_BYTE_CAP )) || die "$HOST answered with too much to read safely"
+  (( $(stat -c %s -- "$RUN_DIR/remote.out") <= TOTAL_BYTE_CAP )) || die "$HOST answered with too much to read safely"
   (( rc == 0 )) || die "$(ssh_reason "$rc" "$RUN_DIR/remote.err")"
+}
+
+cmd_list_remote() {
+  local windows
+  remote_script "list --no-windows"
   windows=$(window_map || true)
   # An error from there is shown only if it is one `list` itself can give.
   # `kind` marks a desktop-app row, whose keys act through this machine's hc:
@@ -879,7 +900,7 @@ cmd_list_remote() {
           + "|herdr session list failed \\(exit [0-9]{1,3}\\)|unexpected output from herdr)\\z")) then
         {ok: false, error: ($host + ": " + .error), sessions: []}
       else error("shape") end
-  ' "$raw" 2>/dev/null || die "unexpected output from $HOST"
+  ' "$RUN_DIR/remote.out" 2>/dev/null || die "unexpected output from $HOST"
 }
 
 # ------------------------------------------------------------- open a session
@@ -1138,6 +1159,244 @@ cmd_peek() {
     die "${message:-could not read that agent}"
   fi
   peek_answer "$RUN_DIR/peek.out"
+}
+
+# ----------------------------------------------------------- the host list
+
+HOSTS_FILE="$HOME/.config/omarchy/herdr.json"
+# Beside HOME like the file it guards, not under XDG_CACHE_HOME: two callers
+# with different settings there must still meet.
+HOSTS_LOCK_DIR="$HOME/.cache/omarchy-herdr"
+
+# Where herdr.json really is, in HOSTS_REAL. The x keeps a line break at the
+# end of a name, which a substitution alone would drop.
+hosts_real() {
+  HOSTS_REAL=$(readlink -f -- "$HOSTS_FILE" && printf x) || return 1
+  HOSTS_REAL=${HOSTS_REAL%$'\n'x}
+}
+
+# jq reads more than JSON - NaN, 01, .5 - and writes it back as something else.
+# Without its strings, a JSON text holds these words and numbers and no others.
+strict_json() {
+  local -a ran
+  LC_ALL=C sed -zE 's/"([^"\\]|\\.)*"/ /g' < "$1" | LC_ALL=C tr -s '][{}:, \t\r\n' '\n' |
+    LC_ALL=C grep -aqvxE 'true|false|null|-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?|' && return 1
+  ran=("${PIPESTATUS[@]}")
+  # Nothing odd found, by tools that all ran.
+  [[ ${ran[*]} == "0 0 1" ]]
+}
+
+# hosts_change <add|remove> <name>: changes `hosts` in herdr.json and nothing
+# else in it. The new file is written beside the old one and moved into place,
+# so it is there whole or not at all.
+hosts_change() {
+  local action=$1 name=${2-} real dir lock reason there=1 old state=""
+  valid_listed_host "$name" || die "not a host name"
+  command -v flock >/dev/null 2>&1 || die "flock is not installed"
+  run_dir_init || die "could not make a temporary directory"
+  private_dir "$HOSTS_LOCK_DIR" || die "could not use the cache directory"
+  # Tried once: whoever holds it is done in a moment, and the user can press
+  # again. The file is never removed, or two callers could hold two of them.
+  exec {lock}> "$HOSTS_LOCK_DIR/hosts.lock"
+  flock -n "$lock" || die "another change is being saved; try again"
+
+  old="$RUN_DIR/hosts.old"
+  if [[ -e $HOSTS_FILE || -L $HOSTS_FILE ]]; then
+    [[ -e $HOSTS_FILE ]] || die "herdr.json is a link to a file that is not there"
+  else
+    there=0
+    [[ $action == add ]] || { printf '{"ok":true}\n'; return; }
+    (umask "$INHERITED_UMASK"; mkdir -p -- "${HOSTS_FILE%/*}") 2>/dev/null || die "could not make the folder for herdr.json"
+  fi
+  # A link is followed, so the file behind it changes and the link stays.
+  hosts_real || die "could not read herdr.json"
+  real=$HOSTS_REAL
+  dir=${real%/*}
+  [[ $real != /nix/store/* && $real != "${HERDR_TEST_STORE:-/nix/store}"/* ]] ||
+    die "herdr.json is managed by NixOS; add or remove the host in your configuration"
+  if (( there )); then
+    [[ -f $real ]] || die "herdr.json is not a regular file"
+    [[ -r $real ]] || die "could not read herdr.json"
+    [[ -w $real && -w $dir ]] || die "herdr.json is read-only"
+    state=$(stat -c '%d %i %u %g %a' -- "$real") || die "could not read herdr.json"
+    head -c "$((SESSION_FILE_CAP + 1))" -- "$real" > "$old" || die "could not read herdr.json"
+    (( $(wc -c < "$old") <= SESSION_FILE_CAP )) || die "herdr.json is too large"
+  else
+    [[ -w $dir ]] || die "herdr.json is read-only"
+    : > "$old"
+  fi
+
+  # jq gives up the lock: were this script killed, a jq left behind must not
+  # keep it. The mv below does keep it, until the new file is in place.
+  reason=$(jq -rs --arg name "$name" --arg action "$action" --argjson there "$there" '
+    if length == 0 and $there == 1 then "herdr.json is empty; delete it, or write {} in it"
+    elif length > 1 then "herdr.json is not valid JSON"
+    elif length == 1 and (.[0] | type) != "object" then "herdr.json is not a JSON object"
+    elif length == 1 and (.[0] | has("hosts")) and (.[0].hosts | type) != "array" then "herdr.json: hosts must be a list"
+    elif ((.[0].hosts // []) | index($name) != null) == ($action == "add") then "same"
+    else "" end' "$old" 2>/dev/null {lock}>&-) || die "herdr.json is not valid JSON"
+  strict_json "$old" || die "herdr.json is not valid JSON"
+  [[ $reason != same ]] || { printf '{"ok":true}\n'; return; }
+  [[ -z $reason ]] || die "$reason"
+
+  HOSTS_NEW=$(mktemp "$dir/.herdr.json.XXXXXX" 2>/dev/null) || die "could not write herdr.json"
+  jq -s --arg name "$name" --argjson add "$([[ $action == add ]] && echo true || echo false)" '
+    (.[0] // {}) | .hosts = (if $add then (.hosts // []) + [$name] else .hosts | map(select(. != $name)) end)
+  ' "$old" > "$HOSTS_NEW" 2>/dev/null {lock}>&- || die "could not write herdr.json"
+  (( $(wc -c < "$HOSTS_NEW") <= SESSION_FILE_CAP )) || die "herdr.json is too large"
+  if (( there )); then chmod --reference="$real" -- "$HOSTS_NEW" 2>/dev/null || die "could not write herdr.json"; fi
+
+  # An editor does not know the lock, so its change is looked for last.
+  hosts_real && [[ $HOSTS_REAL == "$real" ]] || die "herdr.json changed meanwhile; try again"
+  if (( there )); then
+    [[ -w $real ]] && [[ $(stat -c '%d %i %u %g %a' -- "$real" 2>/dev/null) == "$state" ]] &&
+      cmp -s -- "$old" "$real"
+  else
+    [[ ! -e $HOSTS_FILE && ! -L $HOSTS_FILE ]]
+  fi || die "herdr.json changed meanwhile; try again"
+  mv -fT -- "$HOSTS_NEW" "$real" 2>/dev/null || die "could not write herdr.json"
+  HOSTS_NEW=""
+  printf '{"ok":true}\n'
+}
+
+# Names to offer for the list, from what this machine knows already. Nothing
+# here contacts one of them.
+SUGGEST_BYTE_CAP=1048576
+
+# The Host names in ~/.ssh/config and the files it includes, one level down,
+# without patterns and without hosts one only pushes to (User git).
+ssh_config_names() {
+  local config="$HOME/.ssh/config" include file
+  [[ -f $config ]] || return 0
+  {
+    cat -- "$config"
+    while IFS= read -r include; do
+      include=${include/#\~\//$HOME/}
+      [[ $include == /* ]] || include="$HOME/.ssh/$include"
+      while IFS= read -r file; do
+        # A block does not go on into the next file.
+        [[ ! -f $file ]] || { printf '\nMatch all\n'; cat -- "$file"; }
+      done < <(compgen -G "$include" || true)
+    done < <(ssh_config_words include "$config")
+  } 2>/dev/null | head -c "$((SUGGEST_BYTE_CAP + 1))" > "$RUN_DIR/ssh.config"
+  (( $(wc -c < "$RUN_DIR/ssh.config") <= SUGGEST_BYTE_CAP )) || return 0
+  ssh_config_words host "$RUN_DIR/ssh.config"
+}
+
+# ssh_config_words <include|host> <file>: the words after that keyword, one a
+# line. As ssh reads them: quotes hold a word together, # starts a comment.
+ssh_config_words() {
+  awk -v want="$1" '
+    function flush(  i) { if (!git) for (i = 1; i <= n; i++) print names[i]; n = 0; git = 0 }
+    {
+      sub(/\r$/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]*=[ \t]*|[ \t]+/, " ")
+      count = 0; rest = $0
+      while (match(rest, /^[ \t]*("[^"]*"|[^ \t"#]|[^ \t"]#)+/)) {
+        text = substr(rest, RSTART, RLENGTH); rest = substr(rest, RLENGTH + 1)
+        sub(/^[ \t]+/, "", text); gsub(/"/, "", text); word[++count] = text
+      }
+      key = count ? tolower(word[1]) : ""
+      if (key == "host" || key == "match") flush()
+      if (key == "user" && word[2] == "git") git = 1
+      if (key == want) for (i = 2; i <= count; i++) names[++n] = word[i]
+      if (want == "include") flush()
+    }
+    END { flush() }' "$2"
+}
+
+# suggest_from <file> <label> <jq filter> <command...>: what a program answers,
+# as [{name, from, offline}]. A source that fails leaves no file.
+suggest_from() {
+  local file="$RUN_DIR/$1" label=$2 filter=$3 rc=0
+  shift 3
+  command -v "$1" >/dev/null 2>&1 || return 0
+  # timeout leads a process group: what a source leaves in it ends with it. A
+  # server that one starts has a session of its own, and stays.
+  ({ timeout -k 1 2 "$@" </dev/null 2>/dev/null & wait "$!" || rc=$?
+      kill -TERM -- "-$!" 2>/dev/null; exit "$rc"; } | head -c "$((SUGGEST_BYTE_CAP + 1))" > "$file.raw"
+    exit "${PIPESTATUS[0]}") || rc=$?
+  (( rc == 0 && $(wc -c < "$file.raw") <= SUGGEST_BYTE_CAP )) || return 0
+  jq -c --arg from "$label" "[$filter | {name, from: \$from, offline: (.offline == true)}]" \
+    "$file.raw" > "$file.part" 2>/dev/null && mv -- "$file.part" "$file"
+}
+
+cmd_hosts_suggest() {
+  local i pid busy me
+  run_dir_init || die "could not make a temporary directory"
+  { ssh_config_names | jq -Rnc '[inputs | {name: ., from: "ssh config", offline: false}]' > "$RUN_DIR/1.part" &&
+      mv -- "$RUN_DIR/1.part" "$RUN_DIR/1"; } &
+  JOB_PIDS+=("$!")
+  # shellcheck disable=SC2016 # jq variables, not shell ones
+  suggest_from 2 Tailscale '((.Self.DNSName? // "") | tostring | split(".")[0]) as $self
+    | .Peer[]? | objects | select(.OS == "linux" or .OS == "macOS" or .OS == "windows")
+    | select(.DNSName | type == "string") | {name: (.DNSName | split(".")[0]), offline: (.Online == false)}
+    | select(.name != $self)' tailscale status --json &
+  JOB_PIDS+=("$!")
+  suggest_from 3 herdr '.[] | objects | {name: .target}' herdr machine list --json &
+  JOB_PIDS+=("$!")
+  suggest_from 4 hc '.machines[] | objects | {name: .target}' hc machine ls --json &
+  JOB_PIDS+=("$!")
+  # Not a plain wait: something a source left behind could hold it for ever.
+  for ((i = 0; i < 80; i++)); do
+    busy=0
+    for pid in "${JOB_PIDS[@]}"; do ! kill -0 "$pid" 2>/dev/null || busy=1; done
+    (( busy )) || break
+    sleep 0.05
+  done
+  me=$(uname -n)
+  : > "$RUN_DIR/listed"
+  [[ ! -f $HOSTS_FILE ]] || head -c "$SESSION_FILE_CAP" -- "$HOSTS_FILE" > "$RUN_DIR/listed" 2>/dev/null || true
+  for i in 1 2 3 4; do [[ -f $RUN_DIR/$i ]] || printf '[]\n' > "$RUN_DIR/$i"; done
+  jq -sc --arg me "${me%%.*}" --rawfile listed "$RUN_DIR/listed" '
+    ([$listed | fromjson? | .hosts? | arrays] | .[0] // [] | map(strings | {key: ., value: true}) | from_entries) as $have
+    | add
+    | map(select((.name | type) == "string" and (.name | test("\\A[A-Za-z0-9][A-Za-z0-9.-]{0,62}\\z"))))
+    | map(select(.name as $n | ($have[$n] | not)
+        and ($n | ascii_downcase) != ($me | ascii_downcase) and $n != "localhost"
+        and (["constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable",
+              "toLocaleString", "toString", "valueOf"] | index($n)) == null))
+    | {ok: true, hosts: (group_by(.name) | .[:100] | map({name: .[0].name, offline: any(.[]; .offline),
+        from: (reduce .[].from as $f ([]; if index($f) then . else . + [$f] end))}))}
+  ' "$RUN_DIR/1" "$RUN_DIR/2" "$RUN_DIR/3" "$RUN_DIR/4" || die "could not read the suggestions"
+}
+
+# ---------------------------------------------------------------- health
+
+# A host's herdr, as far as herdr itself can tell: its version, and whether its
+# config is valid. Runs on the host, and its answer is checked again here.
+# shellcheck disable=SC2016 # jq variables, not shell ones
+HEALTH_JQ=$TEXT_JQ'
+  def line: clean | split("\n") | map(gsub("^\\s+|\\s+$"; "") | select(. != "")) | .[0] // "" | cut(200);
+  def version: if test("\\A[0-9][0-9A-Za-z.+-]{0,31}\\z") then . else "" end;
+'
+
+cmd_health() {
+  if [[ -n $HOST ]]; then
+    remote_script health
+    jq -sce --arg host "$HOST" "$HEALTH_JQ"'
+      if length == 1 and (.[0] | type) == "object" then .[0] else error("shape") end
+      | if .ok == true and (.version | type) == "string" and (.note | type) == "string"
+          and (.config == "ok" or .config == "issues" or .config == "unknown") then
+          {ok: true, version: (.version | version), config, note: (.note[:2000] | line)}
+        elif .ok == false and (.error == "jq is not installed" or .error == "herdr is not installed"
+            or .error == "could not make a temporary directory") then
+          {ok: false, error: ($host + ": " + .error), sessions: []}
+        else error("shape") end
+    ' "$RUN_DIR/remote.out" 2>/dev/null || die "unexpected output from $HOST"
+    return
+  fi
+  local rc=0 version
+  run_dir_init || die "could not make a temporary directory"
+  version=$(bounded 2 herdr --version </dev/null 2>/dev/null | head -c 200 | tr -d '\000') || true
+  (bounded 2 herdr config check </dev/null 2>/dev/null | head -c 65536 > "$RUN_DIR/check"
+    exit "${PIPESTATUS[0]}") || rc=$?
+  jq -Rsc --arg version "${version#herdr }" --argjson rc "$rc" "$HEALTH_JQ"'
+    (clean | split("\n")[0]) as $first
+    | {ok: true, version: ($version | version),
+       config: (if $rc == 0 and $first == "config: ok" then "ok"
+                elif $rc == 1 and $first == "config: issues found" then "issues" else "unknown" end)}
+      + {note: (if $rc == 1 and $first == "config: issues found" then split("\n")[1:] | join("\n") | line else "" end)}
+  ' < "$RUN_DIR/check" || die "could not read herdr's answer"
 }
 
 # ------------------------------------------------------------ new session
@@ -1734,6 +1993,17 @@ case "${1:-list}" in
     if demo_on; then
       printf '%s\n' '{"ok":true,"agent":"claude","state":"blocked","rule":"permission_prompt","region":"prompt_box_body","evidence":"Allow edit to src/<b>x</b>.rs?\n1. Yes\n2. No","note":""}'
     else cmd_explain "${1-}" "${2-}"; fi ;;
+  hosts-add|hosts-remove)
+    action=${1#hosts-}; shift
+    [[ -z $HOST ]] || die "the host list is this machine's"
+    if demo_on; then printf '{"ok":true}\n'; else hosts_change "$action" "${1-}"; fi ;;
+  hosts-suggest)
+    [[ -z $HOST ]] || die "the host list is this machine's"
+    if demo_on; then
+      printf '%s\n' '{"ok":true,"hosts":[{"name":"build-box","from":["ssh config","Tailscale"],"offline":false},{"name":"laptop","from":["Tailscale"],"offline":true}]}'
+    else cmd_hosts_suggest; fi ;;
+  health)
+    if demo_on; then printf '{"ok":true,"version":"0.9.5","config":"ok","note":""}\n'; else cmd_health; fi ;;
   peek) shift; if demo_on; then demo_peek; else cmd_peek "${1-}" "${2-}"; fi ;;
   app-peek)
     shift

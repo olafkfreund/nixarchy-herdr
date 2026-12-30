@@ -126,6 +126,9 @@ Singleton {
     var meta = proc.meta
     var result = parseResult(proc.kind, out, code, meta)
     proc.meta = ({})
+    // Here and not in the menu, which may be gone by now; and not left to the
+    // file's watcher, which may be late.
+    if (/^hosts-/.test(meta.actionName || "")) HerdrStore.hostsReload()
     var pair = entry(proc.owner)
     if (pair && pair.alive) finished(proc.owner, proc.kind, meta, result)
     else if (pair && pair.remote) keepForMenu(proc.kind, meta, result)

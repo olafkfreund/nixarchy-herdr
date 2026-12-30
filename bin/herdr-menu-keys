@@ -42,6 +42,14 @@ ESCAPE                     → Close the output shown by v, or clear the filter
 ── Menu only ─────────────────────
 n                          → New session on the host under the cursor
 a                          → Prompt the agent under the cursor
+m                          → Your hosts: how they are, add and remove
+── Hosts (after m) ───────────────
+RETURN                     → Add the suggestion, or test the host again
+t                          → Test the selected machine
+n                          → Type a name to add
+x                          → Remove the host from your list (asks first)
+r                          → Look for suggestions and test your hosts again
+ESCAPE                     → Back to the sessions
 ── Bar panel only ────────────────
 p                          → Pin the panel to the desktop, or unpin it
 ── Input line (after n or a) ─────
