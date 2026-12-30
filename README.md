@@ -36,7 +36,11 @@ and the monitor's scale, like the rest of the desktop, and it stays below the
 bar. It lists this machine's sessions first, then each
 host in `~/.config/omarchy/herdr.json`, with every remote row named
 `host · session`. The title line says how each host answered: `●` something
-running, `○` nothing running, `–` no answer, `…` not answered yet. A server
+running, `○` nothing running, `–` no answer, `…` not answered yet. The line
+under the title says why a host gave none: login refused, host key not accepted,
+name not found, timed out, unreachable, or an unexpected answer. It also says
+when herdr is not installed there, and names a mistake in `herdr.json`; the
+valid hosts in that file still work. A server
 whose agents could not be read says `unreadable`, and a second action
 started while one runs says `busy: … is still running`.
 

@@ -70,9 +70,19 @@ ShellRoot {
       if (a.textScale !== 1.5) return fail("five rapid steps lost one in the pressing model")
       if (b.textScale === 1.5 && waited() > 500) {
         console.log("PASS: size file: shared via the file, garbage ignored, rapid steps converge")
-        Qt.exit(0)
+        // A change queued during a read has to be read, or none is ever again.
+        b.textFileChanged()
+        b.textFileChanged()
+        if (!b.textReadAgain) return fail("a change during a read was not queued")
+        next()
+        return
       }
       if (waited() > 3000) fail("rapid steps did not converge on the other model")
+    } else if (phase === 9) {
+      if (!b.textReading && !b.textReadAgain) {
+        console.log("PASS: size file: a change queued during a read is read")
+        Qt.exit(0)
+      } else if (waited() > 1500) fail("the queued read never ended")
     }
   }
 

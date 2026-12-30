@@ -76,6 +76,7 @@ Singleton {
     if (opened) {
       if (c.remote) {
         hostState = ({})
+        hostError = ({})
         // A poll still exiting from the last opening starts over when it does.
         for (var p = 0; p < hostPolls.count; p++) {
           var old = hostPolls.objectAt(p)
@@ -172,6 +173,12 @@ Singleton {
   // the first answer after the menu opened.
   property var hostState: ({})
 
+  // Why a host is "down", or that it has no herdr: host -> one line that names it.
+  property var hostError: ({})
+
+  // What is wrong with herdr.json, "" when nothing is.
+  property string hostsFileError: ""
+
   property bool reachable: true
 
   property string errorText: ""
@@ -262,6 +269,7 @@ Singleton {
     // after an action lands here too, and would otherwise start an ssh per
     // host behind a closed menu.
     if (!anyRemoteOpen) return
+    if (hostsMissing) hostsReload()
     // One process per host, and a host whose last poll is still out is
     // skipped rather than queued: an unreachable one costs the script's full
     // 8s ceiling, which is longer than the poll interval.
@@ -311,7 +319,7 @@ Singleton {
     }
     if (kind === "host") {
       if (proc.gen !== pollGen) return
-      applyHostPayload(proc.modelData, code === 0 ? out : "")
+      applyHostPayload(proc.modelData, out, code)
       return
     }
   }
@@ -323,26 +331,41 @@ Singleton {
     return hostState[host] || "checking"
   }
 
-  function applyHostPayload(host, text) {
+  // The script names the host in what it says; anything else gets the name here.
+  function hostReason(host, data, code) {
+    var said = data && data.ok === false && typeof data.error === "string" ? data.error : ""
+    if (said !== "") {
+      var names = said === "unexpected output from " + host
+        || [": ", " timed out", " is unreachable", " answered with"].some(function (s) { return said.indexOf(host + s) === 0 })
+      return names ? said : host + ": " + said
+    }
+    return code > 0 ? host + ": herdr-sessions exited with code " + code : "unexpected output from " + host
+  }
+
+  function applyHostPayload(host, text, code) {
     // An answer that lands after the menu closed is dropped: the dots and the
     // title are not on screen, and the next open asks again.
     if (!anyRemoteOpen) return
     // New objects every time: assigning the same object back is not a change
     // to QML, and the title line would keep the state from before it answered.
-    var next = {}, state = {}, key
+    var next = {}, state = {}, errors = {}, key
     for (key in hostSessions) next[key] = hostSessions[key]
     for (key in hostState) state[key] = hostState[key]
-    try {
-      var data = JSON.parse(text)
-      if (data.ok !== true) throw new Error("not ok")
-      next[host] = data.sessions || []
-      state[host] = (data.sessions || []).some(function (s) { return s.running }) ? "ok" : "empty"
-    } catch (e) {
+    for (key in hostError) if (key !== host) errors[key] = hostError[key]
+    var data = null
+    try { data = JSON.parse(text) } catch (e) { data = null }
+    if (data && data.ok === true && !(code > 0) && Array.isArray(data.sessions)) {
+      next[host] = data.sessions
+      state[host] = data.sessions.some(function (s) { return s.running }) ? "ok" : "empty"
+      if (data.missing === true) errors[host] = host + ": herdr is not installed"
+    } else {
       next[host] = []
       state[host] = "down"
+      errors[host] = hostReason(host, data, code)
     }
     hostSessions = next
     hostState = state
+    hostError = errors
     notify()
   }
 
@@ -565,15 +588,37 @@ Singleton {
 
   // A host list that changed drops what was kept for the hosts that left.
   function applyHosts(list) {
-    var next = {}, state = {}
+    var next = {}, state = {}, errors = {}
     for (var i = 0; i < list.length; i++) {
+      if (hostError[list[i]] !== undefined) errors[list[i]] = hostError[list[i]]
       if (hostSessions[list[i]] !== undefined) next[list[i]] = hostSessions[list[i]]
       if (hostState[list[i]] !== undefined) state[list[i]] = hostState[list[i]]
     }
     hostNames = list
     hostSessions = next
     hostState = state
+    hostError = errors
     notify()
+  }
+
+  // A missing file can't be watched, so an open menu's poll looks again.
+  // Quickshell 0.3.2 ignores reload() during a read: a change then is queued.
+  property bool hostsMissing: false
+  property bool hostsReading: true
+  property bool hostsReadAgain: false
+  function hostsReload() {
+    if (hostsReading) { hostsReadAgain = true; return }
+    hostsReading = true
+    hostsFile.reload()
+  }
+  function hostsLoaded(text) {
+    hostsReading = false
+    hostsMissing = text === null
+    var parsed = parseHosts(text === null ? "" : text)
+    hostsFileError = parsed.error
+    applyHosts(parsed.hosts)
+    // Not from here: the FileView ignores a reload() made in its own handler.
+    if (hostsReadAgain) { hostsReadAgain = false; Qt.callLater(hostsReload) }
   }
 
   // The host list, watched so an edit applies without a restart. A missing or
@@ -583,26 +628,31 @@ Singleton {
     path: Quickshell.env("HOME") + "/.config/omarchy/herdr.json"
     watchChanges: true
     printErrors: false
-    onLoaded: root.applyHosts(root.parseHosts(text()))
-    onLoadFailed: root.applyHosts([])
-    onFileChanged: reload()
+    onLoaded: root.hostsLoaded(text())
+    onLoadFailed: root.hostsLoaded(null)
+    onFileChanged: root.hostsReload()
   }
 
   // Shape-checked here as well as in the script: a name that is not a host
-  // name is dropped rather than passed on.
+  // name is dropped rather than passed on, and counted: it is never repeated.
   function parseHosts(text) {
-    try {
-      var list = (JSON.parse(text) || {}).hosts || []
-      var out = []
-      for (var i = 0; i < list.length; i++) {
-        var host = String(list[i])
-        if (/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(host) && out.indexOf(host) < 0)
-          out.push(host)
-      }
-      return out
-    } catch (e) {
-      return []
+    if (text.trim() === "") return { hosts: [], error: "" }
+    var data
+    try { data = JSON.parse(text) } catch (e) {
+      return { hosts: [], error: "herdr.json is not valid JSON" }
     }
+    var list = data && typeof data === "object" && !Array.isArray(data) ? data.hosts : null
+    if (list === undefined) return { hosts: [], error: "" }
+    if (!Array.isArray(list)) return { hosts: [], error: "herdr.json: hosts must be a list" }
+    var out = [], bad = 0
+    for (var i = 0; i < list.length; i++) {
+      // A name every object has ("constructor") would read as recorded state.
+      if (typeof list[i] !== "string" || !/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(list[i])
+          || ({})[list[i]] !== undefined) bad++
+      else if (out.indexOf(list[i]) < 0) out.push(list[i])
+    }
+    return { hosts: out, error: bad === 0 ? ""
+      : "herdr.json: " + bad + (bad === 1 ? " host name" : " host names") + " not accepted" }
   }
 
   Instantiator {

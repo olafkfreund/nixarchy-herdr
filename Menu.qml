@@ -178,9 +178,10 @@ Item {
   }
 
   function submitNew() {
-    var words = newField.text.trim().split(/\s+/)
-    var name = words.length > 0 ? words[0] : ""
-    var dir = words.length > 1 ? words.slice(1).join(" ") : ""
+    // Only the first gap separates: a folder may hold double spaces.
+    var words = newField.text.trim().match(/^(\S*)\s*([^]*)$/)
+    var name = words[1]
+    var dir = words[2]
     if (name === "") { root.cancelInput(); return }
     // False means it did not start and the model says why; the line stays.
     var started = root.newKind === "app" ? herd.newAppSpace(root.newHost, name, dir)
