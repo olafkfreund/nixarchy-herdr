@@ -90,11 +90,12 @@ one poll, however many monitors you have. Each keeps its own cursor and scope.
 | `x` or `K` | Destroy what the row allows: kill a running session's server, delete a stopped session, or end a desktop-app agent and its sub-agents; asks first, with Cancel selected |
 | `i` | Interrupt the desktop-app agent under the cursor |
 | `w` | Why the agent under the cursor is in its state (`herdr agent explain`); press again to hide. Classic herdr agents only |
+| `v` | Show the last 40 lines of the agent's output (see below); press again to read them again |
 | `+` / `=`, `-`, `0` | Text bigger, smaller, reset (not while typing in an input line) |
 | `Ctrl` + `=` / `-` / `0` | The same, also while typing in an input line |
 | `?` | Close, then show the key sheet |
 | `r` | Refresh |
-| `Esc` | Clear the filter; without one, close |
+| `Esc` | Close the output shown by `v`, then clear the filter, then close |
 
 Menu only:
 
@@ -109,6 +110,15 @@ Dropdown panel only:
 | --- | --- |
 | `p` | Pin the panel to the desktop, or unpin it |
 
+### Reading an agent's output (after `v`)
+
+The end of the agent's terminal appears below its row, with the time it was read. It
+only reads: nothing is sent to the agent, and a finished agent stays marked as finished,
+which going to it would end. It is read again only when you press `v` again.
+
+`PageUp`, `PageDown` and the mouse wheel scroll. Moving to another row or `Esc` closes it.
+On a pinned panel, remember that others can see it in a screen share.
+
 ### Filtering (after `/`)
 
 Type words in any order. A row stays when every word occurs in its host, session,
@@ -119,7 +129,7 @@ project, workspace, tab, title or status: `razer billing`, `needs you`, `stopped
 | `↑` / `↓`, `Tab` / `Shift+Tab` | Move in the list while you type |
 | `Enter` | Back to the list with the filter on, so every other key works on what is left |
 | `/` | Back to the line |
-| `Esc` | Clear the filter |
+| `Esc` | Close the output shown by `v`, or clear the filter |
 
 The line says how many rows are left and how many agents that need you are hidden.
 On a small card that is short: `2/9 ▲1`. When a refresh takes the selected row out of

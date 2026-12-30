@@ -86,7 +86,10 @@ PanelKeyCatcher {
       for (var p = agent.parent; p && p !== list.contentItem; p = p.parent)
         if (typeof p.forceLayout === "function") p.forceLayout()
       var top = agent.mapToItem(list.contentItem, 0, 0).y
-      list.contentY = card.scrollTarget(list.contentY, list.height, top, top + agent.height,
+      var bottom = top + agent.height
+      // Too tall for the list: a peek's newest lines matter more than its title.
+      if (panel.explainPeek) top = Math.max(top, bottom - list.height)
+      list.contentY = card.scrollTarget(list.contentY, list.height, top, bottom,
                                         list.originY, list.contentHeight)
     })
   }
@@ -178,6 +181,57 @@ PanelKeyCatcher {
     else if (t === "a") panel.requestPrompt()
     else if (t === "i") panel.requestInterrupt()
     else if (t === "w") panel.requestExplain()
+    else if (t === "v") panel.requestPeek()
+  }
+
+  // How far a peek is scrolled back from its newest line. Kept here, because the
+  // agent rows are made anew on every poll.
+  property real peekBack: 0
+  Connections {
+    target: card.panel
+    function onExplainKeyChanged() { card.peekBack = 0 }
+    function onExplainPendingChanged() { if (!card.panel.explainPending) card.peekBack = 0 }
+  }
+
+  function peekView() {
+    var row = panel.explainPeek ? panel.rowAt(panel.cursor) : null
+    var item = row ? list.itemAtIndex(row.sessionIndex) : null
+    var agent = item ? item.agentRepeater.itemAt(row.agentIndex) : null
+    return agent ? agent.peek : null
+  }
+
+  // Towards older lines when positive. False at an end, where nothing moves.
+  function scrollPeek(distance) {
+    var view = peekView()
+    if (!view) return false
+    var to = Math.max(0, Math.min(view.overflow, Math.min(peekBack, view.overflow) + distance))
+    if (to === peekBack) return false
+    peekBack = to
+    return true
+  }
+  function pagePeek(direction) {
+    var view = peekView()
+    if (view) scrollPeek(direction * Math.max(view.line, view.shown - view.line))
+  }
+
+  function closePeek() {
+    if (!panel.explainPeek) return false
+    panel.hideExplain()
+    return true
+  }
+
+  // The key catcher does not pass these on.
+  Shortcut {
+    enabled: card.hasKeys && card.panel.explainPeek && !card.panel.confirmOpen
+    context: Qt.WindowShortcut
+    sequences: ["PgUp"]
+    onActivated: card.pagePeek(1)
+  }
+  Shortcut {
+    enabled: card.hasKeys && card.panel.explainPeek && !card.panel.confirmOpen
+    context: Qt.WindowShortcut
+    sequences: ["PgDown"]
+    onActivated: card.pagePeek(-1)
   }
 
   // Focus goes back to the card by hand on the way out. The key catcher gave
@@ -192,6 +246,7 @@ PanelKeyCatcher {
   // than opening whatever the cursor was on.
   blocked: panel.confirmOpen || filterField.activeFocus
   onCloseRequested: {
+    if (card.closePeek()) return
     if (panel.filterText !== "") card.clearFilter()
     else panel.close()
   }
@@ -367,7 +422,7 @@ PanelKeyCatcher {
         Keys.onPressed: function (event) {
           event.accepted = true
           if (event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) return
-          if (event.key === Qt.Key_Escape) card.clearFilter()
+          if (event.key === Qt.Key_Escape) { if (!card.closePeek()) card.clearFilter() }
           else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) card.leaveFilter()
           else if (event.key === Qt.Key_Down) panel.moveCursor(1)
           else if (event.key === Qt.Key_Up) panel.moveCursor(-1)
@@ -680,8 +735,10 @@ PanelKeyCatcher {
                          : agentTitle.implicitHeight) + pad * 2
                 readonly property bool explained: panel.explainKey !== ""
                   && panel.agentKey(row.modelData, modelData.pane) === panel.explainKey
-                height: baseHeight + (explained ? explainBlock.implicitHeight + Style.space(2) : 0)
-                Accessible.description: explained ? panel.explainText : ""
+                readonly property bool peeking: explained && panel.explainPeek
+                readonly property alias peek: peekBlock
+                height: baseHeight + (explained ? (peeking ? peekBlock.height : explainBlock.implicitHeight) + Style.space(2) : 0)
+                Accessible.description: !explained ? "" : peeking ? panel.peekNote + "\n" + panel.explainText : panel.explainText
 
                 // Three greys down the row, and that is the whole trick:
                 // the workspace is the name of the place and sits at the
@@ -850,13 +907,78 @@ PanelKeyCatcher {
                   anchors.right: parent.right
                   anchors.top: parent.top
                   anchors.topMargin: agentRow.baseHeight
-                  visible: agentRow.explained
-                  text: agentRow.explained ? panel.explainText : ""
+                  visible: agentRow.explained && !agentRow.peeking
+                  text: visible ? panel.explainText : ""
                   textFormat: Text.PlainText
                   wrapMode: Text.Wrap
                   font.family: "monospace"
                   font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
                   color: Qt.alpha(panel.foreground, .68)
+                }
+
+                // The end of the agent's screen (`v`): when it was read, then as
+                // much of it as the list can show, newest lines first in view.
+                Item {
+                  id: peekBlock
+                  // Never under two lines. The note gives way first.
+                  readonly property real line: peekText.contentHeight / Math.max(1, peekText.lineCount)
+                  readonly property real room: card.listCap - agentRow.baseHeight - Style.space(2)
+                  readonly property real least: Math.min(peekText.implicitHeight, line * 2)
+                  readonly property bool noted: room - peekLine.implicitHeight >= least
+                  readonly property real shown: Math.max(least,
+                    Math.min(peekText.implicitHeight, Math.floor((room - (noted ? peekLine.implicitHeight : 0)) / line) * line))
+                  readonly property real overflow: Math.max(0, peekText.implicitHeight - shown)
+
+                  // The whole row's width: it is below the buttons, and a
+                  // terminal's lines are long.
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.rightMargin: -(actions.width + rowContent.spacing)
+                  anchors.top: parent.top
+                  anchors.topMargin: agentRow.baseHeight
+                  visible: agentRow.peeking
+                  height: shown + (noted ? peekLine.implicitHeight : 0)
+                  Text {
+                    id: peekLine
+                    width: parent.width
+                    visible: peekBlock.noted
+                    text: agentRow.peeking ? panel.peekNote : ""
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    font.family: panel.fontFamily
+                    font.pixelSize: peekText.font.pixelSize
+                    color: Qt.alpha(panel.foreground, .68)
+                  }
+
+                  Item {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: peekBlock.shown
+                    clip: true
+                    Text {
+                      id: peekText
+                      width: parent.width - peekBar.width - Style.space(3)
+                      y: Math.min(card.peekBack, peekBlock.overflow) - peekBlock.overflow
+                      text: agentRow.peeking ? panel.explainText : ""
+                      textFormat: Text.PlainText
+                      wrapMode: Text.Wrap
+                      font.family: "monospace"
+                      font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
+                      color: Qt.alpha(panel.foreground, .82)
+                    }
+                    // Where in the text this is.
+                    Rectangle {
+                      id: peekBar
+                      anchors.right: parent.right
+                      visible: peekBlock.overflow > 0
+                      width: Style.space(2)
+                      radius: width / 2
+                      height: Math.max(Style.space(6), parent.height * peekBlock.shown / Math.max(1, peekText.implicitHeight))
+                      y: (parent.height - height) * -peekText.y / Math.max(1, peekBlock.overflow)
+                      color: Qt.alpha(panel.foreground, .62)
+                    }
+                  }
                 }
 
                 // Over the explanation, so neither the session's click (open)
@@ -866,6 +988,7 @@ PanelKeyCatcher {
                   id: explainMouse
                   anchors.left: parent.left
                   anchors.right: parent.right
+                  anchors.rightMargin: agentRow.peeking ? peekBlock.anchors.rightMargin : 0
                   anchors.bottom: parent.bottom
                   anchors.top: parent.top
                   anchors.topMargin: agentRow.baseHeight
@@ -873,6 +996,8 @@ PanelKeyCatcher {
                   hoverEnabled: true
                   onPositionChanged: function (mouse) { if (pointerGate.moved(this, mouse)) panel.cursorToAgent(row.index, agentRow.index) }
                   onClicked: {}
+                  // At either end the wheel goes on to the list.
+                  onWheel: function (wheel) { wheel.accepted = agentRow.peeking && card.scrollPeek(wheel.angleDelta.y / 120 * 3 * peekBlock.line) }
                 }
 
                 MouseArea {

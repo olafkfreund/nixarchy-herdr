@@ -390,6 +390,80 @@ ShellRoot {
       })
       // The same key does act once a row is selected, so the check above sees it.
       add(function () { input.keyClick("j"); input.keyClick("i") }, function () { return calls() !== "" }, function () { return same(calls().trim(), "app-interrupt t2", "i") })
+    } else if (which === "peek" || which === "peeksmall") {
+      var screen = function () { return find(card, function (i) { return i.visible && i.font !== undefined && /^line 1\n/.test(i.text || "") }) }
+      // Line n of the 40 lies whole inside the block, the list and the card.
+      var sees = function (n) {
+        var s = screen()
+        if (!s) return false
+        var each = s.contentHeight / 40, top = (n - 1) * each
+        for (var box of [s.parent, list(), card]) {
+          var y = s.mapToItem(box, 0, top).y
+          if (y < -1 || y + each > box.height + 1) return false
+        }
+        return true
+      }
+      var reads = function () { return calls().split("\n").filter(function (l) { return /^peek/.test(l) }).length }
+      var note = function () { return find(card, function (i) { return i.visible && i.font !== undefined && /^last 40 lines · \d\d:\d\d · v reads again$/.test(i.text || "") }) }
+      var busy = function () {
+        var s = sessions(upTo(6), "a")
+        s[2].agentList[0].workspace = "a place"; s[2].agentList[0].tab = "a tab"
+        return s
+      }
+      if (which === "peeksmall") {
+        var smallPeek = function (scale) {
+          add(function () {
+            model.hideExplain(); model.textScale = scale
+            var inset = 2 * Style.spacing.popupPadding + 4
+            frame.width = Style.space(210) - inset; frame.height = Style.space(120) - inset
+            local(busy()); card.forceActiveFocus(); model.cursorToAgent(2, 0); input.keyClick("v")
+          }, function () { return screen() !== null && settled() }, function () {
+            var where = "smallest pin at " + scale + ": "
+            return same([sees(39), sees(40)], [true, true], where + "the last two lines are readable")
+              && same(sees(1), false, where + "the first is not in view")
+          })
+          add(function () { local(busy()) }, settled, function () { return same(sees(40), true, "at " + scale + " a poll keeps it in view") })
+          add(function () { input.keyClick(Qt.Key_PageUp) }, settled, function () { return same(sees(40), false, "at " + scale + " PageUp goes back") })
+        }
+        smallPeek(0.8); smallPeek(1.0); smallPeek(1.6)
+        add(function () { input.keyClick(Qt.Key_PageDown) }, settled, function () { return same(sees(40), true, "and PageDown forward") })
+        add(function () { shoot() }, function () { return shot }, always)
+      } else {
+        add(function () { local(busy()); card.forceActiveFocus(); model.cursorToAgent(2, 0) }, function () { return text("a2a") !== null }, function () { return same(reads(), 0, "nothing read yet") })
+        add(function () { input.keyClick("v") }, function () { return screen() !== null && settled() }, function () {
+          return same(note() !== null, true, "the time is shown") && same([sees(40), sees(1)], [true, false], "it opens at the end")
+            && same(Math.abs(screen().y / (screen().contentHeight / 40) % 1) < 0.01, true, "no line is cut in half")
+            && same(text("a2a") !== null && rowOf("a2a").y > list().y, true, "under the agent's own row")
+        })
+        add(function () { shoot() }, function () { return shot }, always)
+        add(function () { for (var i = 0; i < 9; i++) input.keyClick(Qt.Key_PageUp) }, settled, function () { return same([sees(1), sees(40)], [true, false], "PageUp, to the first line and no further") })
+        add(function () { local(busy()) }, settled, function () { return same(sees(1), true, "a poll keeps the place") && same(reads(), 1, "and reads nothing") })
+        add(function () { for (var i = 0; i < 9; i++) input.keyClick(Qt.Key_PageDown) }, settled, function () { return same(sees(40), true, "PageDown, to the last") })
+        // The wheel: the text first, and at its end the list.
+        var at = 0
+        var wheel = function (turns) {
+          var p = screen().parent.mapToItem(card, 20, screen().parent.height / 2)
+          input.mouseWheel(card, p.x, p.y, 0, turns * 120)
+        }
+        add(function () { at = list().contentY; wheel(1) }, settled, function () { return same(sees(40), false, "the wheel scrolls the text") && same(list().contentY, at, "and not the list") })
+        add(function () { wheel(-1); wheel(-1) }, settled, function () { return same(sees(40) || list().contentY > at, true, "back at the end") })
+        add(function () { at = list().contentY; wheel(-1) }, settled, function () { return same(list().contentY > at, true, "at the end the wheel moves the list") })
+        add(function () { input.keyClick("v") }, settled, function () { return same(reads(), 2, "v reads again") && same(sees(40), true, "and shows the end") })
+        // Esc: the peek, then the filter, then the surface.
+        add(function () { input.keyClick("/"); typed("a2") }, settled, function () { return same(screen() !== null, true, "the peek stays while its agent does") })
+        add(function () { input.keyClick(Qt.Key_PageUp) }, settled, function () { return same(sees(40), false, "PageUp scrolls it while the filter has the keys") && same(field().text, "a2", "and types nothing") })
+        add(function () { typed("v") }, settled, function () { return same(field().text, "a2v", "v is text in the filter line") && same(reads(), 2, "and reads nothing") })
+        add(function () { input.keyClick(Qt.Key_Backspace); model.cursorToAgent(0, 0) }, settled, function () { return same(field().text, "a2", "back to one session") })
+        add(function () { input.keyClick(Qt.Key_Return); input.keyClick("v") }, function () { return screen() !== null }, function () { return same(reads(), 3, "read under a filter") })
+        add(function () { input.keyClick("/"); input.keyClick(Qt.Key_Escape) }, settled, function () {
+          return same(model.explainPeek, false, "Esc in the line closes the peek") && same(field().text, "a2", "and keeps the filter") && same(field().activeFocus, true, "and the typing") })
+        add(function () { input.keyClick(Qt.Key_Return); input.keyClick("v") }, function () { return screen() !== null }, always)
+        add(function () { input.keyClick(Qt.Key_Escape) }, settled, function () { return same([model.explainPeek, model.filterText, host.opened], [false, "a2", true], "Esc on the list: the peek") })
+        add(function () { input.keyClick(Qt.Key_Escape) }, settled, function () { return same([model.filterText, host.opened], ["", true], "then the filter") })
+        add(function () { input.keyClick("v") }, function () { return screen() !== null }, always)
+        add(function () { input.keyClick(Qt.Key_Down) }, settled, function () { return same(model.explainPeek, false, "moving on closes it") })
+        add(function () { input.keyClick(Qt.Key_Escape) }, settled, function () { return same(host.opened, false, "then the surface") })
+      }
     } else if (which === "small") {
       var fitsIn = function (scale) {
         add(function () {

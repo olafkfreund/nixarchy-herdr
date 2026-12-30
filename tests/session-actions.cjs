@@ -34,7 +34,7 @@ const context = { root: { script: 'herdr-sessions' }, ownerToken: token, dismiss
                   listed: true, appListed: true, herdrMissing: false,
                   hcAvailable: true, blockedCount: 0, doneCount: 0, workingCount: 0,
                   blinkTimer: { restart() {}, stop() {} }, textMissing: false,
-                  explainKey: '', explainText: '', explainPending: false, explainGen: 0, explainRun: null,
+                  explainKey: '', explainText: '', explainPending: false, explainGen: 0, explainRun: null, explainPeek: false, peekNote: '',
                   explainRunner: { runs: [], createObject(parent, props) {
                     const run = { ...props, out: '', code: 0, gotOut: false, gotExit: false, done: false,
                                   running: false, destroyed: false, destroy() { this.destroyed = true; } };
@@ -103,7 +103,7 @@ for (const name of ['validName', 'validPane', 'run', 'openSession', 'focusAgent'
                     'applyAppList', 'appMachineState', 'appRowStale', 'appRowNotLive',
                     'appLaunch', 'confirmMessage', 'subtitleFor', 'agentNote', 'agentColor',
                     'activateCursor', 'errorLine', 'badgeColor', 'nextBackoff', 'appConfigLine',
-                    'settle', 'notify', 'requestExplain', 'explainStore', 'explainStartFailed',
+                    'settle', 'notify', 'requestExplain', 'requestPeek', 'startExplain', 'stopExplainRun', 'peekTime', 'applyPeek', 'explainStore', 'explainStartFailed',
                     'endExplainRun', 'applyExplain', 'hideExplain', 'syncExplain',
                     'parseHosts', 'hostsLoaded', 'hostsReload', 'hostReason',
                     'agentPlace', 'filterRows', 'setFilter', 'filterNote', 'hiddenByFilter', 'agentCalls', 'statusMark', 'jumpCursor']) {
@@ -1556,6 +1556,84 @@ console.log('PASS: the error line order, no destroy button on app rows, the i ke
   assert.match(modelSource, /onExited: function \(exitCode\) \{ root\.explainStore\(run, "exit", exitCode\) \}/);
   assert.match(modelSource, /createObject\(root, \{ gen: explainGen, key: key, command: command \}\)/);
   console.log('PASS: explain runs per request, drops late and swapped answers, and runs nothing unasked');
+
+  // #45: peek shares that flow, for every kind of agent, and a second press reads again.
+  const screen = (output) => JSON.stringify({ ok: true, output });
+  const answer = (run, text) => { out(run, text); exit(run); };
+  const app = (panes) => ({ kind: 'app', name: 'sp', host: '', running: true,
+    agentList: panes.map((pane) => ({ pane, status: 'blocked', title: pane })) });
+  const start = (session, cursor = 0) => {
+    context.hideExplain(); runs.length = 0; context.sessions = [session]; context.cursor = cursor;
+  };
+  const live = [context.hcAvailable, context.appStale];
+  [context.hcAvailable, context.appStale] = [true, false];
+  let clock = '14:32';
+  context.peekTime = () => clock;
+  for (const [session, want] of [
+    [classic(['w1:p1']), ['peek', 's1', 'w1:p1']],
+    [classic(['w1:p1'], 'razer'), ['--host', 'razer', 'peek', 's1', 'w1:p1']],
+    [app(['t1']), ['app-peek', 't1']], [app(['razer/t2']), ['app-peek', 'razer/t2']]]) {
+    start(session); context.requestPeek();
+    assert.deepEqual(Array.from(runs[0].command), ['herdr-sessions', ...want]);
+  }
+  for (const session of [classic([]), classic(['--help']), app(['--help'])]) {
+    start(session); context.requestPeek();
+    assert.equal(runs.length, 0, 'nothing to read, nothing run');
+    assert.equal(context.explainKey, '');
+  }
+  context.appStale = true; start(app(['t1'])); context.requestPeek(); context.appStale = false;
+  assert.equal(runs.length, 0, 'an old desktop-app row is not read');
+  assert.equal(context.actionError, 'desktop app is not live');
+  context.actionError = '';
+
+  // The time belongs to the text: both stay until the new answer, and change together.
+  start(app(['t1', 't2'])); context.requestPeek();
+  assert.equal(context.peekNote, 'reading\u2026');
+  answer(runs[0], screen('first'));
+  assert.equal(context.explainText, 'first');
+  assert.equal(context.peekNote, 'last 40 lines \u00B7 14:32 \u00B7 v reads again');
+  clock = '14:40'; context.requestPeek();
+  assert.equal(runs.length, 2, 'the second press reads again');
+  assert.equal(context.explainPending, true);
+  assert.equal(context.explainText, 'first');
+  assert.match(context.peekNote, /14:32/);
+  context.requestPeek();
+  answer(runs[1], screen('stale'));
+  assert.equal(context.explainText, 'first', 'a read that was replaced does not land');
+  answer(runs[2], screen('second'));
+  assert.equal(context.explainText, 'second');
+  assert.match(context.peekNote, /14:40/);
+  context.requestPeek(); answer(runs[3], '{"ok":false,"error":"timed out: read"}');
+  assert.equal(context.explainText, 'timed out: read', 'a failure replaces the old text');
+  assert.equal(context.peekNote, 'not read \u00B7 v tries again');
+  context.requestPeek(); answer(runs[4], 'nonsense');
+  assert.equal(context.explainText, 'unexpected output from herdr-sessions');
+  context.requestPeek(); answer(runs[5], screen(''));
+  assert.equal(context.explainText, 'nothing on its screen');
+  // Another agent at the same cursor, and a row that went away.
+  context.sessions = [app(['t2', 't1'])]; context.syncExplain();
+  assert.equal(context.explainKey, '', 'another desktop-app agent under the cursor: hidden');
+  assert.equal(context.peekNote, '');
+  context.requestPeek(); context.sessions = [app(['t2', 't9'])]; context.syncExplain();
+  assert.notEqual(context.explainKey, '', 'the same agent keeps it');
+  context.sessions = []; context.syncExplain();
+  assert.equal(context.explainKey, '');
+
+  // v over w and w over v: one block, and the first answer never lands in the second.
+  start(classic(['w1:p1'])); context.requestExplain(); context.requestPeek();
+  assert.equal(context.explainPeek, true);
+  assert.equal(context.explainText, '', "w's text is gone at once");
+  answer(runs[0], ok('perm', 'late')); assert.equal(context.explainText, '');
+  answer(runs[1], screen('seen')); assert.equal(context.explainText, 'seen');
+  context.requestExplain();
+  assert.equal(runs.length, 3, 'w over a peek explains, and does not hide');
+  assert.equal(context.explainPeek, false); assert.equal(context.peekNote, '');
+  context.requestPeek(); context.requestExplain();
+  answer(runs[3], screen('late')); assert.equal(context.explainPending, true);
+  answer(runs[4], ok('perm', 'why')); assert.equal(context.explainText, 'blocked \u00B7 perm\nwhy');
+  context.hideExplain();
+  [context.hcAvailable, context.appStale] = live;
+  console.log('PASS: peek reads every kind of agent on request; its time and text change together');
 }
 
 // #44: the filter. Every word must occur in the row; what is drawn, walked and

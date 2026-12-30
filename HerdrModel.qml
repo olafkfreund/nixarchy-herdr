@@ -1161,22 +1161,53 @@ Item {
   property bool explainPending: false
   property int explainGen: 0
   property var explainRun: null
+  // The same block holds a peek (`v`): the agent's screen, and when it was read.
+  property bool explainPeek: false
+  property string peekNote: ""
 
   function requestExplain() {
     var session = sessionAt(cursor), agent = agentAt(cursor)
     if (!session || !agent || session.kind === "app") return
     if (!validName(session.name) || !validPane(agent.pane)) return
     var key = agentKey(session, agent.pane)
-    var same = key === explainKey
+    var same = key === explainKey && !explainPeek
     hideExplain()
     if (same) return
-    explainGen++
-    explainKey = key
     explainText = "explaining\u2026"
-    explainPending = true
     var command = [root.script]
     if (session.host) command.push("--host", session.host)
     command.push("explain", session.name, agent.pane)
+    startExplain(key, command)
+  }
+
+  // The end of the agent's screen, read once per press. Unlike focusing the
+  // agent, this leaves a finished one marked as finished.
+  function requestPeek() {
+    var session = sessionAt(cursor), agent = agentAt(cursor)
+    if (!session || !agent) return
+    var command = [root.script]
+    if (session.kind === "app") {
+      if (!validHcAddress(agent.pane) || appRowNotLive(session)) return
+      command.push("app-peek", agent.pane)
+    } else {
+      if (!validName(session.name) || !validPane(agent.pane)) return
+      if (session.host) command.push("--host", session.host)
+      command.push("peek", session.name, agent.pane)
+    }
+    var key = agentKey(session, agent.pane)
+    // Reading again leaves the old text and its time up until the answer is in.
+    if (key !== explainKey || !explainPeek) {
+      hideExplain()
+      explainPeek = true
+      peekNote = "reading\u2026"
+    }
+    startExplain(key, command)
+  }
+
+  function startExplain(key, command) {
+    stopExplainRun()
+    explainKey = key
+    explainPending = true
     explainRun = explainRunner.createObject(root, { gen: explainGen, key: key, command: command })
     explainRun.running = true
   }
@@ -1207,7 +1238,8 @@ Item {
     var data = null
     try { data = JSON.parse(text) } catch (e) { data = null }
     var lines
-    if (!data || typeof data !== "object") lines = ["unexpected output from herdr-sessions"]
+    if (explainPeek) lines = applyPeek(data)
+    else if (!data || typeof data !== "object") lines = ["unexpected output from herdr-sessions"]
     else if (data.ok === true) {
       lines = [String(data.state || "") + (data.rule ? " \u00B7 " + data.rule : "")]
       if (data.evidence) lines.push(String(data.evidence))
@@ -1219,11 +1251,29 @@ Item {
     if (row) showRow(row.sessionIndex, row.agentIndex)
   }
 
+  function peekTime() { return new Date().toTimeString().slice(0, 5) }
+
+  function applyPeek(data) {
+    if (data && data.ok === true && typeof data.output === "string") {
+      peekNote = "last 40 lines \u00B7 " + peekTime() + " \u00B7 v reads again"
+      return [data.output || "nothing on its screen"]
+    }
+    peekNote = "not read \u00B7 v tries again"
+    return [String((data && data.error) || "unexpected output from herdr-sessions")]
+  }
+
   function hideExplain() {
-    explainGen++
+    stopExplainRun()
     explainKey = ""
     explainText = ""
     explainPending = false
+    explainPeek = false
+    peekNote = ""
+  }
+
+  // What this run still says no longer counts.
+  function stopExplainRun() {
+    explainGen++
     var run = explainRun
     explainRun = null
     if (run) { run.done = true; run.running = false; run.destroy() }
@@ -1234,7 +1284,7 @@ Item {
   function syncExplain() {
     if (explainKey === "") return
     var session = sessionAt(cursor), agent = agentAt(cursor)
-    if (!session || !agent || session.kind === "app" || agentKey(session, agent.pane) !== explainKey)
+    if (!session || !agent || agentKey(session, agent.pane) !== explainKey)
       hideExplain()
   }
 
