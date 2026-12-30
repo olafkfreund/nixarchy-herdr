@@ -21,6 +21,8 @@ case "$*" in
   app-list*) printf '{"ok":true,"error":"","sessions":[],"machines":[],"appErrors":[],"appErrorCount":0}\n' ;;
   "explain s1 w1:p1") sleep 1.5; printf '{"ok":true,"agent":"claude","state":"blocked","rule":"r","evidence":"from p1","note":""}\n' ;;
   "explain s1 w1:p2") printf '{"ok":true,"agent":"claude","state":"blocked","rule":"r","evidence":"from p2","note":""}\n' ;;
+  "peek s1 w1:p1") sleep 1.5; printf '{"ok":true,"output":"screen of p1"}\n' ;;
+  "peek s1 w1:p2") printf '{"ok":true,"output":"screen of p2"}\n' ;;
   *) printf '{"ok":false,"error":"unexpected"}\n'; exit 1 ;;
 esac
 STUB

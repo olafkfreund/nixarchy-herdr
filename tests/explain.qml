@@ -28,10 +28,11 @@ ShellRoot {
   FileView { id: callLog; path: shell.dir + "/calls"; blockLoading: true; printErrors: false
              watchChanges: true; onFileChanged: reload() }
 
-  function explains() {
+  function explains() { return calls("explain") }
+  function calls(command) {
     var text = ""
     try { text = callLog.text() } catch (e) { text = "" }
-    return text.split("\n").filter(function (l) { return l.indexOf("explain") === 0 }).length
+    return text.split("\n").filter(function (l) { return l.indexOf(command + " ") === 0 }).length
   }
 
   function rowOf(model, pane) {
@@ -62,8 +63,8 @@ ShellRoot {
       // Polls run for 3 s with both panels open; none of them explains.
       if (waited < 3000) return
       if (rowOf(a, "w1:p1") < 0 || rowOf(a, "w1:p2") < 0) return fail("the list never arrived")
-      if (explains() !== 0) return fail("a poll started an explain")
-      console.log("PASS: polling with both surfaces open runs no explain")
+      if (explains() + calls("peek") !== 0) return fail("a poll started an explain or a peek")
+      console.log("PASS: polling with both surfaces open runs no explain and no peek")
       a.cursor = rowOf(a, "w1:p1")
       a.requestExplain()
       next()
@@ -90,6 +91,34 @@ ShellRoot {
       if (waited < 100) return
       if (a.explainKey !== "" || a.explainText !== "") return fail("closing must hide the explanation")
       console.log("PASS: closing the panel hides it")
+      aHost.opened = true
+      a.cursor = rowOf(a, "w1:p1")
+      a.requestPeek()
+      next()
+    } else if (phase === 4) {
+      // p1's read is out; p2's answer comes first.
+      if (waited < 400) return
+      if (calls("peek") !== 1 || !a.explainPending) return fail("p1's peek is not running")
+      a.cursor = rowOf(a, "w1:p2")
+      a.requestPeek()
+      next()
+    } else if (phase === 5) {
+      if (waited < 2500) return
+      if (a.explainText !== "screen of p2") return fail("p2's screen is not shown")
+      if (!/ [0-9][0-9]:[0-9][0-9] /.test(a.peekNote)) return fail("no time: " + a.peekNote)
+      if (b.explainKey !== "") return fail("the other surface changed")
+      if (calls("peek") !== 2) return fail("only a key press reads: " + calls("peek"))
+      a.requestPeek()
+      next()
+    } else if (phase === 6) {
+      if (waited < 500) return
+      if (calls("peek") !== 3) return fail("a second press must read again: " + calls("peek"))
+      aHost.opened = false
+      next()
+    } else if (phase === 7) {
+      if (waited < 100) return
+      if (a.explainKey !== "" || a.explainText !== "" || a.peekNote !== "") return fail("closing must hide the peek")
+      console.log("PASS: a peek reads on a key press only, and closing hides it")
       Qt.exit(0)
     }
   }
