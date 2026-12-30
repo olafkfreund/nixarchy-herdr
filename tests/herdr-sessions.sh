@@ -52,7 +52,10 @@ if [[ ${1-} == --session ]]; then name=$2; shift 2; fi
 case "$1 ${2-}" in
   "session list")
     sleep "${FAKE_LIST_SLEEP:-0}" >/dev/null 2>&1
-    printf '{"sessions":%s}\n' "$FAKE_SESSIONS" ;;
+    if [[ -n ${FAKE_LIST_RAW+x} ]]; then printf '%s' "$FAKE_LIST_RAW"
+    else printf '{"sessions":%s}\n' "$FAKE_SESSIONS"; fi
+    [[ -z ${FAKE_LIST_NL-} ]] || head -c "$FAKE_LIST_NL" /dev/zero | tr '\0' '\n'
+    exit "${FAKE_LIST_RC:-0}" ;;
   "api snapshot")
     sleep_var="FAKE_SNAPSHOT_SLEEP_$name"
     body_var="FAKE_SNAPSHOT_BODY_$name"
@@ -108,6 +111,12 @@ cat > "$tmp/bin/ssh" <<'FAKE'
 #!/bin/bash
 printf '%s\n' "$@" >> "$FAKE_LOG"
 printf 'ssh-pid %s\n' "$$" >> "$FAKE_LOG"
+printf '%s' "${FAKE_SSH_ERR-}" >&2
+[[ -z ${FAKE_SSH_ERR_BYTES-} ]] || head -c "$FAKE_SSH_ERR_BYTES" /dev/zero | tr '\0' e >&2
+# A master that stays behind holds the stderr it was started with.
+[[ -z ${FAKE_SSH_HOLD-} ]] || { sleep "$FAKE_SSH_HOLD" >/dev/null & }
+printf '%s' "${FAKE_SSH_OUT-}"
+[[ -z ${FAKE_SSH_NL-} ]] || head -c "$FAKE_SSH_NL" /dev/zero | tr '\0' '\n'
 [[ -n ${FAKE_SSH_RUN-} ]] || exit "${FAKE_SSH_RC:-0}"
 sleep "${FAKE_SSH_SLEEP:-0}" >/dev/null 2>&1
 while [[ $# -gt 0 && $1 != -- ]]; do shift; done
@@ -377,13 +386,13 @@ check "4 control characters" grep -qFx 'a[201~bcd' "$FAKE_LOG" ||
   printf '  logged: %q\n' "$(cat "$FAKE_LOG")"
 
 # Case 5: ssh is told not to forward anything. The fake answers nothing, so
-# the list itself fails as unreachable; only what ssh was handed is checked.
+# the list itself fails; only what ssh was handed is checked.
 reset
 out=$("$script" --host h1 list)
 # shellcheck disable=SC2317,SC2329 # called through check; older shellcheck says SC2317
 ssh_told_no_forwarding() {
   grep -qFx ForwardAgent=no "$FAKE_LOG" && grep -qFx PermitLocalCommand=no "$FAKE_LOG" &&
-    [[ $out == *unreachable* ]]
+    [[ $out == *"unexpected output from h1"* ]]
 }
 check "5 ssh options" ssh_told_no_forwarding ||
   printf '  got: %.200s\n  logged: %q\n' "$out" "$(cat "$FAKE_LOG")"
@@ -1565,5 +1574,94 @@ out=$("$script" --host h1 explain s1 w1:p1)
 check "103 demo remote explain is canned" jq -e '.ok and .state == "blocked"' <<<"$out"
 check "103 demo ran nothing" test ! -s "$FAKE_LOG"
 "$script" demo off >/dev/null
+
+# Case 104: a list that failed says so, and never reads as "no sessions".
+# shellcheck disable=SC2317,SC2329 # called through check
+error_is() { jq -e --arg want "$1" '.ok == false and .error == $want and .sessions == []' <<<"$out"; }
+reset
+out=$(FAKE_LIST_RAW='{"error":"boom"}' FAKE_LIST_RC=1 "$script" list)
+check "104 a failed list is an error" error_is "herdr session list failed (exit 1)"
+out=$(FAKE_LIST_RAW='{"sessions":[]}' FAKE_LIST_RC=3 "$script" list)
+check "104 a failed list with a good answer is still an error" error_is "herdr session list failed (exit 3)"
+out=$(FAKE_LIST_RAW='' "$script" list)
+check "104 an empty answer" error_is "could not reach herdr"
+for raw in '{"error":"boom"}' '{"sessions":{}}' 'null' '[]' 'not json' '{"sessions":[]} {}'; do
+  out=$(FAKE_LIST_RAW=$raw "$script" list)
+  check "104 wrong shape: $raw" error_is "unexpected output from herdr"
+done
+out=$(FAKE_LIST_SLEEP=6 "$script" list)
+check "104 a list that hangs" error_is "herdr did not answer in time"
+out=$(FAKE_LIST_RAW='{"sessions":[]}' FAKE_LIST_NL=2200000 "$script" list)
+check "104 trailing newlines count toward the cap" error_is "session list too large to read safely"
+out=$(FAKE_LIST_RAW='{"sessions":[]}' "$script" list)
+check "104 no sessions is not an error" jq -e '.ok and .sessions == []' <<<"$out"
+
+# Without jq even the error has to be valid JSON, whatever was asked.
+mkdir -p "$tmp/no-jq"
+for t in bash cat head tail tr wc sleep timeout rm mkdir mktemp stat chmod env readlink dirname id; do
+  ln -sf "$(command -v "$t")" "$tmp/no-jq/$t"
+done
+for args in "list" "--host -bad list" "--host h1 list" "demo on" "kill s1"; do
+  # shellcheck disable=SC2086 # split on purpose
+  out=$(env "PATH=$tmp/no-jq" "$script" $args 2>/dev/null)
+  check "104 no jq: $args" error_is "jq is not installed"
+done
+
+# Case 105: a machine without herdr still lists its hosts.
+mkdir -p "$tmp/no-herdr"
+for t in bash jq hc ssh; do ln -sf "$(command -v "$t")" "$tmp/no-herdr/$t"; done
+no_herdr=("env" "PATH=$tmp/no-herdr:$coreutils" "$script")
+remote_ok='{"ok":true,"error":"","sessions":[{"name":"rem","host":"","running":true,"agentList":[]}]}'
+reset
+out=$(FAKE_SSH_OUT=$remote_ok "${no_herdr[@]}" --host h1 list)
+check "105 remote list without local herdr" jq -e '.ok and (.sessions | length) == 1 and .sessions[0].name == "rem" and .sessions[0].host == "h1"' <<<"$out"
+out=$("${no_herdr[@]}" list)
+check "105 local list without herdr is ok, and says missing" jq -e '.ok and .missing == true and .sessions == []' <<<"$out"
+out=$("$script" list)
+check "105 with herdr nothing is missing" jq -e '.ok and (has("missing") | not)' <<<"$out"
+"$script" demo on >/dev/null
+: > "$FAKE_LOG"
+out=$("$script" --host h1 list)
+check "105 demo remote list" jq -e '.ok and .sessions == []' <<<"$out"
+check "105 demo ran no ssh" test ! -s "$FAKE_LOG"
+"$script" demo off >/dev/null
+
+# Case 106: a host that failed says why, in our words and never in ssh's.
+reset
+while IFS='|' read -r rc err want; do
+  out=$(FAKE_SSH_RC=$rc FAKE_SSH_ERR=$err "$script" --host h1 list)
+  check "106 $want" error_is "$want"
+done <<'REASONS'
+255|me@h1: Permission denied (publickey).|h1: ssh login refused
+255|Host key verification failed.|h1: host key not accepted
+255|ssh: Could not resolve hostname h1: Name or service not known|h1: name not found
+255|ssh: connect to host h1 port 22: Connection timed out|h1 timed out
+255|ssh: connect to host h1 port 22: Connection refused|h1 is unreachable
+255||h1 is unreachable
+124||h1 timed out
+137||h1 timed out
+1|Permission denied|h1 is unreachable
+REASONS
+out=$(FAKE_SSH_RC=255 FAKE_SSH_ERR='<b>EVIL banner</b>' "$script" --host h1 list)
+check "106 ssh's own words are not passed on" test -z "$(grep -F EVIL <<<"$out")"
+out=$(FAKE_SSH_OUT='{"ok":true,"sessions":[]}' "$script" --host h1 list)
+check "106 no sessions there is not an error" jq -e '.ok and .sessions == []' <<<"$out"
+out=$(FAKE_SSH_OUT='{"ok":true,"error":"","missing":true,"sessions":[]}' "$script" --host h1 list)
+check "106 no herdr there passes through" jq -e '.ok and .missing == true' <<<"$out"
+for raw in '' '{"ok":true,"sessions":{}}' '{"ok":true}' '{"ok":true,"sessions":[1]}' '[]' 'not json' \
+           '{"ok":false,"error":"EVIL"}' '{"ok":false,"error":"jq is not installed\nEVIL"}' '{"ok":false}'; do
+  out=$(FAKE_SSH_OUT=$raw "$script" --host h1 list)
+  check "106 wrong answer: ${raw:-empty}" error_is "unexpected output from h1"
+done
+out=$(FAKE_SSH_OUT='{"ok":false,"error":"herdr session list failed (exit 1)","sessions":[]}' "$script" --host h1 list)
+check "106 the script's own error there names the host" error_is "h1: herdr session list failed (exit 1)"
+out=$(FAKE_SSH_OUT='{"ok":true,"sessions":[]}' FAKE_SSH_NL=8400000 "$script" --host h1 list)
+check "106 trailing newlines count toward the cap" error_is "h1 answered with too much to read safely"
+out=$(FAKE_SSH_RC=255 FAKE_SSH_ERR_BYTES=9000000 "$script" --host h1 list)
+check "106 megabytes of stderr" error_is "h1 is unreachable"
+began=$SECONDS
+out=$(FAKE_SSH_OUT='{"ok":true,"sessions":[]}' FAKE_SSH_HOLD=5 "$script" --host h1 list)
+check "106 a held stderr does not delay the answer" test $((SECONDS - began)) -lt 4
+check "106 a held stderr: the answer is good" jq -e '.ok' <<<"$out"
 
 exit "$failed"

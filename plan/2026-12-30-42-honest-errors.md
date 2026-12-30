@@ -247,7 +247,13 @@ None yet.
 
 ## Evidence
 
-None yet.
+- 1 red: `bash tests/herdr-sessions.sh` → 15 cases of 104 and 105 FAIL before the fix
+- 1: `bash tests/herdr-sessions.sh` → 314 ok, 0 FAIL
+- 2 red: `bash tests/herdr-sessions.sh` → 10 cases of 106 and case 5 FAIL before the fix
+- 2: `bash tests/herdr-sessions.sh` → 314 ok, 0 FAIL
+- O1: `bash tests/herdr-sessions.sh` → every 104 case ok
+- O2: `bash tests/herdr-sessions.sh` → "105 remote list without local herdr" ok
+- O3: `bash tests/herdr-sessions.sh` → the five "104 no jq" cases ok
 
 ## Review triage
 

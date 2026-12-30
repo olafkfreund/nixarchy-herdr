@@ -239,7 +239,6 @@ DEMO
 }
 
 require_tools() {
-  command -v jq >/dev/null 2>&1 || die "jq is not installed"
   # demo only flips its flag; with it on, every command answers from canned data.
   [[ ${1-} == demo ]] && return 0
   demo_on && return 0
@@ -615,12 +614,20 @@ snapshot_for() {
 }
 
 cmd_list() {
-  local LC_ALL=C sessions_json start=$SECONDS
+  local LC_ALL=C sessions_json start=$SECONDS raw rc=0
   run_dir_init || die "could not make a temporary directory"
-  # Bounded in time as well as size: an empty answer is "could not reach".
-  sessions_json=$(bounded 4 herdr session list --json 2>/dev/null | head -c "$((SESSIONS_BYTE_CAP + 1))") || true
-  [[ -n $sessions_json ]] || die "could not reach herdr"
-  over_byte_cap "$sessions_json" "$SESSIONS_BYTE_CAP" && die "session list too large to read safely"
+  # Bounded in time as well as size. Size first, measured on the file ($(...)
+  # drops trailing newlines): a cut-off pipe also ends non-zero.
+  raw="$RUN_DIR/sessions.json"
+  (bounded 4 herdr session list --json 2>/dev/null |
+    head -c "$((SESSIONS_BYTE_CAP + 1))" > "$raw"; exit "${PIPESTATUS[0]}") || rc=$?
+  (( $(stat -c %s -- "$raw") <= SESSIONS_BYTE_CAP )) || die "session list too large to read safely"
+  timed_out "$rc" && die "herdr did not answer in time"
+  (( rc == 0 )) || die "herdr session list failed (exit $rc)"
+  [[ -s $raw ]] || die "could not reach herdr"
+  jq -se 'length == 1 and (.[0] | type == "object" and (.sessions | type == "array"))' \
+    "$raw" >/dev/null 2>&1 || die "unexpected output from herdr"
+  sessions_json=$(cat -- "$raw")
 
   # --no-windows is how a remote host is asked: its windows are not ours, the
   # caller pairs them against this machine's instead.
@@ -812,30 +819,54 @@ cmd_list() {
 # installed on it, and its answer is tagged with the host and paired against
 # the windows on this machine. Everything that comes back is treated the same
 # as a local server's output: capped, parsed, never executed.
+#
+# Why ssh gave no answer, in our own words: its stderr can carry a banner the
+# other side wrote, so it only ever picks one of these.
+ssh_reason() {
+  local err=""
+  timed_out "$1" && { printf '%s timed out' "$HOST"; return; }
+  [[ $1 != 255 ]] || err=$(head -c 4096 -- "$2" 2>/dev/null | tr -d '\000') || true
+  case $err in
+    *"Host key verification failed"*) printf '%s: host key not accepted' "$HOST" ;;
+    *"Permission denied"*) printf '%s: ssh login refused' "$HOST" ;;
+    *"Could not resolve hostname"*) printf '%s: name not found' "$HOST" ;;
+    *"timed out"*) printf '%s timed out' "$HOST" ;;
+    *) printf '%s is unreachable' "$HOST" ;;
+  esac
+}
+
 cmd_list_remote() {
-  local out windows pid rc=0
+  local windows pid rc=0 raw
   local -a SSH_OPTS
   run_dir_init || die "could not make a temporary directory"
   ssh_options
   (
     ulimit -f "$((TOTAL_BYTE_CAP / 1024 + 1))" || exit 1
     exec timeout -k 1 8 ssh "${SSH_OPTS[@]}" -- "$HOST" "bash -s -- list --no-windows"
-  ) < "$SCRIPT" > "$RUN_DIR/remote.out" 2>/dev/null &
+  ) < "$SCRIPT" > "$RUN_DIR/remote.out" 2> "$RUN_DIR/remote.err" &
   pid=$!
   JOB_PIDS+=("$pid")
   wait "$pid" || rc=$?
   JOB_PIDS=()
-  out=$(head -c "$((TOTAL_BYTE_CAP + 1))" "$RUN_DIR/remote.out") || true
-  [[ -n $out ]] || die "$HOST is unreachable"
-  over_byte_cap "$out" "$TOTAL_BYTE_CAP" && die "$HOST answered with too much to read safely"
-  (( rc == 0 )) || die "$HOST is unreachable"
+  raw="$RUN_DIR/remote.out"
+  (( $(stat -c %s -- "$raw") <= TOTAL_BYTE_CAP )) || die "$HOST answered with too much to read safely"
+  (( rc == 0 )) || die "$(ssh_reason "$rc" "$RUN_DIR/remote.err")"
   windows=$(window_map || true)
-  printf '%s' "$out" | jq -c --arg host "$HOST" --rawfile windows <(printf '%s' "$windows") '
+  # An error from there is shown only if it is one `list` itself can give.
+  jq -sce --arg host "$HOST" --rawfile windows <(printf '%s' "$windows") '
     ($windows | split("\n") | map(select(length > 0) | split("\t"))
       | map({key: .[0], value: .[1]}) | from_entries) as $win
-    | .sessions |= map(.host = $host
-                       | .windowAddress = ($win[$host + "/" + .name] // ""))
-  ' 2>/dev/null || die "unexpected output from $HOST"
+    | if length == 1 and (.[0] | type) == "object" then .[0] else error("shape") end
+    | if .ok == true and (.sessions | type) == "array" and all(.sessions[]; type == "object") then
+        .sessions |= map(.host = $host
+                         | .windowAddress = ($win[$host + "/" + .name] // ""))
+      elif .ok == false and (.error | type) == "string" and (.error | test("\\A(jq is not installed"
+          + "|could not make a temporary directory|could not reach herdr"
+          + "|session list too large to (read safely|show)|herdr did not answer in time"
+          + "|herdr session list failed \\(exit [0-9]{1,3}\\)|unexpected output from herdr)\\z")) then
+        {ok: false, error: ($host + ": " + .error), sessions: []}
+      else error("shape") end
+  ' "$raw" 2>/dev/null || die "unexpected output from $HOST"
 }
 
 # ------------------------------------------------------------- open a session
@@ -1574,6 +1605,13 @@ cmd_app_new() {
 
 # ------------------------------------------------------------------- main
 
+# Every message goes through jq, this one excepted: it has to be valid JSON
+# without it. Before the host check, which can already end in a message.
+command -v jq >/dev/null 2>&1 || {
+  printf '{"ok":false,"error":"jq is not installed","sessions":[]}\n'
+  exit 0
+}
+
 # `--host H` first, checked before anything is built from it.
 if [[ ${1-} == --host ]]; then
   valid_host "${2-}" || die "not a host name"
@@ -1589,9 +1627,10 @@ case "${1:-list}" in
     shift || true
     if demo_on; then
       if [[ -n $HOST ]]; then printf '{"ok":true,"error":"","sessions":[]}\n'; else demo_list; fi
-    elif ! command -v herdr >/dev/null 2>&1; then
-      printf '{"ok":true,"error":"","sessions":[]}\n'
     elif [[ -n $HOST ]]; then cmd_list_remote
+    # Not an error: a machine with only herdr-core has no herdr sessions.
+    elif ! command -v herdr >/dev/null 2>&1; then
+      printf '{"ok":true,"error":"","missing":true,"sessions":[]}\n'
     else cmd_list "${1-}"; fi ;;
   app-list)
     shift
