@@ -105,7 +105,7 @@ for (const name of ['validName', 'validPane', 'run', 'openSession', 'focusAgent'
                     'activateCursor', 'errorLine', 'badgeColor', 'nextBackoff', 'appConfigLine',
                     'settle', 'notify', 'requestExplain', 'requestPeek', 'startExplain', 'stopExplainRun', 'peekTime', 'applyPeek', 'explainStore', 'explainStartFailed',
                     'endExplainRun', 'applyExplain', 'hideExplain', 'syncExplain',
-                    'parseHosts', 'hostsLoaded', 'hostsReload', 'hostReason',
+                    'validHostName', 'parseHosts', 'hostsLoaded', 'hostsReload', 'hostReason',
                     'agentPlace', 'filterRows', 'setFilter', 'filterNote', 'hiddenByFilter', 'agentCalls', 'statusMark', 'jumpCursor']) {
   const match = fnSource(name);
   assert.ok(match, `Missing function: ${name}`);

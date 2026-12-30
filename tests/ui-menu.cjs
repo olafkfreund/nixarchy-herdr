@@ -8,9 +8,10 @@ const menu = fs.readFileSync(`${__dirname}/../Menu.qml`, 'utf8');
 const m = { Qt: { callLater() {} }, JSON };
 m.root = { inputMode: '', promptTarget: null, promptReply: '', promptConfirmOpen: false,
            newPending: false, awaitingExit: false, newHost: '', newKind: '', localHost: 'box',
-           opened: true, waitSecs: 5 };
+           opened: true, waitSecs: 5, hostsOpen: false };
 m.newField = { text: '', forceActiveFocus() {} };
 m.card = { forceActiveFocus() {} };
+m.hostView = { start() {}, stop() {}, forceActiveFocus() {} };
 m.promptConfirm = { dialog: { selectedIndex: 0 }, forceActiveFocus() {} };
 m.waitTimer = { running: false };
 m.promptProc = { running: false, gotOut: false, gotExit: false };
@@ -18,7 +19,7 @@ m.herd = { actionError: '', script: 'hs', agentBusy: () => false, allSessions: [
   sessionAt: () => ({ name: 's', host: '' }), agentAt: () => ({ pane: 'p', title: 't' }),
   cleanTitle: (x) => x, hostAtCursor: () => '', cursor: 0 };
 vm.createContext(m);
-for (const name of ['replyExcerpt', 'inputLabelText', 'submitPrompt', 'promptDone', 'cancelInput',
+for (const name of ['replyExcerpt', 'inputLabelText', 'submitPrompt', 'promptDone', 'cancelInput', 'focusPage', 'closeHosts',
                     'close', 'promptStartFailed', 'targetStatus']) {
   const match = menu.match(new RegExp('  function ' + name + '\\([^]*?\\n  \\}'));
   assert.ok(match, `Missing Menu function: ${name}`);

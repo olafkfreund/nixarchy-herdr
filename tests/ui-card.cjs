@@ -12,7 +12,7 @@ const panel = {
   sessionAt() { return this.session; }, agentAt: () => ({ pane: 't2' }), focusAgent: rec('focus'),
   openSession: rec('open'), askKill: rec('kill'), askDelete: rec('delete'), close: rec('close'),
   togglePin: rec('pin'), refresh: rec('refresh'), requestNew: rec('new'), requestPrompt: rec('prompt'),
-  requestInterrupt: rec('interrupt'), requestExplain: rec('explain'), requestPeek: rec('peek'), textBigger: rec('bigger'), textSmaller: rec('smaller'),
+  requestInterrupt: rec('interrupt'), requestExplain: rec('explain'), requestPeek: rec('peek'), hostsRequested: rec('hosts'), textBigger: rec('bigger'), textSmaller: rec('smaller'),
   textReset: rec('reset'),
 };
 const ctx = {
@@ -33,7 +33,7 @@ const key = (t, mods = 0) => { calls.length = 0; ctx.handleTextKey(t, mods); ret
 // key routing
 for (const [t, want] of [['+', 'bigger'], ['=', 'bigger'], ['-', 'smaller'], ['0', 'reset'],
                          ['o', 'open'], ['p', 'pin'], ['r', 'refresh'], ['n', 'new'], ['a', 'prompt'],
-                         ['i', 'interrupt'], ['w', 'explain'], ['v', 'peek'], ['/', 'filter'], ['K', 'kill']]) {
+                         ['i', 'interrupt'], ['w', 'explain'], ['v', 'peek'], ['m', 'hosts'], ['/', 'filter'], ['K', 'kill']]) {
   assert.equal(key(t), want, t);
   assert.equal(key(t, ctx.Qt.ShiftModifier), want, `shift ${t}`);
   assert.equal(key(t, ctx.Qt.AltModifier), '', `alt ${t}`);

@@ -28,9 +28,9 @@ chmod +x "$tmp/shell/bin/herdr-sessions" "$tmp/bin/hc"
 # and a write fails. Case 2: the directory exists at start (FileView makes the
 # directory on a write, but only watches a file whose directory already exists).
 touch "$tmp/blocked"
-RUN_MARK=$$ CASE=nodir TEST_DIR=$tmp XDG_CACHE_HOME=$tmp/blocked QT_QPA_PLATFORM=offscreen PATH="$tmp/bin:$PATH" \
+RUN_MARK=$$ CASE=nodir TEST_DIR=$tmp HOME=$tmp/home XDG_CACHE_HOME=$tmp/blocked QT_QPA_PLATFORM=offscreen PATH="$tmp/bin:$PATH" \
   timeout 20 qs -p "$tmp/shell/text-scale.qml"
 [[ -f $tmp/blocked ]] || { echo "FAIL: the blocked path was replaced" >&2; exit 1; }
 mkdir -p "$tmp/cache/omarchy-herdr"
-RUN_MARK=$$ CASE=dir TEST_DIR=$tmp XDG_CACHE_HOME=$tmp/cache QT_QPA_PLATFORM=offscreen PATH="$tmp/bin:$PATH" \
+RUN_MARK=$$ CASE=dir TEST_DIR=$tmp HOME=$tmp/home XDG_CACHE_HOME=$tmp/cache QT_QPA_PLATFORM=offscreen PATH="$tmp/bin:$PATH" \
   timeout 20 qs -p "$tmp/shell/text-scale.qml"

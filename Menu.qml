@@ -83,13 +83,31 @@ Item {
     if (!promptProc.running) root.awaitingExit = false
     root.opened = true
     herd.refresh()
-    Qt.callLater(function() { card.forceActiveFocus() })
+    Qt.callLater(root.focusPage)
+  }
+
+  // The host view in place of the list, or the list: whichever is on screen
+  // has the keys when no line and no question is open.
+  property bool hostsOpen: false
+  function focusPage() { (root.hostsOpen ? hostView : card).forceActiveFocus() }
+  function openHosts() {
+    herd.actionError = ""
+    root.hostsOpen = true
+    hostView.start()
+    Qt.callLater(root.focusPage)
+  }
+  function closeHosts() {
+    if (!root.hostsOpen) return
+    root.hostsOpen = false
+    hostView.stop()
+    Qt.callLater(root.focusPage)
   }
 
   function close() {
     // A prompt still waiting on its agent is abandoned with the menu, so no
     // process outlives the surface that asked for it.
     root.cancelInput()
+    root.closeHosts()
     root.opened = false
   }
 
@@ -106,11 +124,13 @@ Item {
     remote: true
     onNewSessionRequested: root.beginInput("new")
     onPromptRequested: root.beginInput("prompt")
+    onHostsRequested: root.openHosts()
     onActionFinished: function (action, ok) { root.actionDone(action, ok) }
   }
 
-  // One input line under the card, used two ways: "new" takes a session name
-  // and an optional absolute directory, "prompt" takes text for one agent.
+  // One input line under the card, used three ways: "new" takes a session name
+  // and an optional absolute directory, "prompt" takes text for one agent, and
+  // "host" takes the name of a machine for the host view.
   // Empty when the line is closed.
   property string inputMode: ""
   readonly property bool inputOpen: inputMode !== ""
@@ -149,7 +169,7 @@ Item {
       root.promptTarget = { kind: session.kind === "app" ? "app" : "", host: String(session.host || ""),
                             session: session.kind === "app" ? session.spaceId : session.name,
                             pane: agent.pane, title: herd.cleanTitle(agent.title) }
-    } else {
+    } else if (mode === "new") {
       var at = herd.sessionAt(herd.cursor)
       root.newHost = herd.hostAtCursor()
       root.newKind = at && at.kind === "app" ? "app" : ""
@@ -169,10 +189,16 @@ Item {
     root.promptConfirmOpen = false
     waitTimer.running = false
     newField.text = ""
-    Qt.callLater(function () { card.forceActiveFocus() })
+    Qt.callLater(root.focusPage)
   }
 
   function submitInput() {
+    // The line stays until the name is saved; the view says what went wrong.
+    if (root.inputMode === "host") {
+      if (newField.text.trim() === "") root.cancelInput()
+      else hostView.save("hosts-add", newField.text.trim())
+      return
+    }
     if (root.inputMode === "new") root.submitNew()
     else if (root.inputMode === "prompt") root.submitPrompt(false)
   }
@@ -192,6 +218,7 @@ Item {
   // Only the model's `new` result matters here: a kill or a poll finishing
   // must not close the line or the menu.
   function actionDone(action, ok) {
+    if (action === "hosts-add" || action === "hosts-remove") { hostView.saved(action, ok); return }
     if (action !== "new" || !root.newPending) return
     root.newPending = false
     if (ok) {
@@ -320,6 +347,7 @@ Item {
   // What the line says it is for. A new session names where it will run, so
   // the host comes last and is the part that survives eliding.
   function inputLabelText() {
+    if (root.inputMode === "host") return "Add host"
     if (root.inputMode === "prompt" && root.promptTarget)
       return (root.promptTarget.host ? root.promptTarget.host + " \u00b7 " : "") + root.promptTarget.title
     return (root.newKind === "app" ? "New space" : "New session") + " on "
@@ -370,7 +398,7 @@ Item {
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
-    onVisibleChanged: if (visible) Qt.callLater(function() { card.forceActiveFocus() })
+    onVisibleChanged: if (visible) Qt.callLater(root.focusPage)
 
     // Text size from the keyboard, also while an input has the focus. Card's
     // own shortcuts are off in the menu (pinnable is false), so these are the
@@ -409,7 +437,7 @@ Item {
       // On a narrow screen the card gives way: at most 60% of it, and never
       // past the gaps.
       width: Math.min(root.cardWidth, Math.round(panel.width * 0.6), panel.width - Style.gapsOut * 2)
-      height: Math.min(card.bodyHeight + padding * 2
+      height: Math.min((root.hostsOpen ? hostView.bodyHeight : card.bodyHeight) + padding * 2
                        + Border.top(borderSpec) + Border.bottom(borderSpec)
                        + (root.inputOpen ? newRow.height + Style.space(6) : 0),
                        panel.height - Style.gapsOut * 2)
@@ -441,8 +469,21 @@ Item {
           anchors.bottom: newRow.top
           anchors.bottomMargin: root.inputOpen ? Style.space(6) : 0
           panel: herd
+          visible: !root.hostsOpen
           maxHeight: panel.height - Style.gapsOut * 2 - surface.padding * 2
                      - (root.inputOpen ? newRow.height + Style.space(6) : 0)
+        }
+
+        HostView {
+          id: hostView
+          anchors.fill: card
+          visible: root.hostsOpen
+          focus: false
+          panel: herd
+          maxHeight: card.maxHeight
+          onNameRequested: root.beginInput("host")
+          onAdded: if (root.inputMode === "host") root.cancelInput()
+          onClosed: root.closeHosts()
         }
 
         Item {
@@ -495,13 +536,13 @@ Item {
                 color: root.foreground
                 selectByMouse: true
                 Accessible.name: inputLabel.text
-                readOnly: root.newPending || root.awaitingExit
+                readOnly: root.newPending || root.awaitingExit || (root.inputMode === "host" && hostView.change !== null)
                 Text {
                   anchors.fill: parent
                   visible: newField.text === ""
                   text: root.inputMode === "prompt" && root.promptTarget
                     ? "message to " + root.promptTarget.title
-                    : "name, then optionally a folder"
+                    : root.inputMode === "host" ? "a name from ~/.ssh/config" : "name, then optionally a folder"
                   textFormat: Text.PlainText
                   elide: Text.ElideRight
                   font: newField.font

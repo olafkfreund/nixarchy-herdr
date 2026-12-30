@@ -43,5 +43,5 @@ wait
 FAKE
 chmod +x "$tmp/shell/bin/herdr-sessions" "$tmp/bin/hc"
 
-RUN_MARK=$$ TEST_DIR=$tmp QT_QPA_PLATFORM=offscreen PATH="$tmp/bin:$PATH" \
+RUN_MARK=$$ TEST_DIR=$tmp HOME=$tmp/home QT_QPA_PLATFORM=offscreen PATH="$tmp/bin:$PATH" \
   timeout 20 qs -p "$tmp/shell/app-subscription.qml"

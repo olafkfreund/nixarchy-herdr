@@ -13,6 +13,7 @@ shell=$(dirname "$(readlink -f "$(command -v omarchy-shell)")")/../shell
 [[ -f $shell/shell.qml ]] || { echo "SKIP: no omarchy shell found"; exit 0; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/home"  # not the real herdr.json
 for d in "$shell"/*/; do ln -s "$d" "$tmp/$(basename "$d")"; done
 cat > "$tmp/shell.qml" <<'QML'
 import QtQuick
@@ -21,7 +22,7 @@ ShellRoot {
   Timer {
     interval: 100; running: true
     onTriggered: {
-      var files = ["HerdrStore.qml", "HerdrModel.qml", "ConfirmOverlay.qml", "Card.qml", "Menu.qml", "Panel.qml"]
+      var files = ["HerdrStore.qml", "HerdrModel.qml", "ConfirmOverlay.qml", "Card.qml", "HostView.qml", "Menu.qml", "Panel.qml"]
       for (var i = 0; i < files.length; i++) {
         var c = Qt.createComponent("file://" + Quickshell.env("PLUGDIR") + "/" + files[i],
                                    Component.PreferSynchronous)
@@ -32,7 +33,7 @@ ShellRoot {
   }
 }
 QML
-out=$(cd "$tmp" && PLUGDIR=$here QT_QPA_PLATFORM=offscreen timeout 20 qs -p "$tmp/shell.qml" 2>&1 | grep -o 'LOAD .*' || true)
+out=$(cd "$tmp" && PLUGDIR=$here HOME=$tmp/home QT_QPA_PLATFORM=offscreen timeout 20 qs -p "$tmp/shell.qml" 2>&1 | grep -o 'LOAD .*' || true)
 printf '%s\n' "$out"
 fail=0
 while IFS= read -r line; do
@@ -43,6 +44,6 @@ while IFS= read -r line; do
     *) fail=1 ;;
   esac
 done <<< "$out"
-[[ $(grep -c '^LOAD ' <<< "$out") -eq 6 ]] || fail=1
+[[ $(grep -c '^LOAD ' <<< "$out") -eq 7 ]] || fail=1
 if (( fail != 0 )); then echo "FAIL: plugin QML does not compile"; exit 1; fi
 echo "PASS: plugin QML compiles"

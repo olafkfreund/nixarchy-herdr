@@ -182,6 +182,7 @@ PanelKeyCatcher {
     else if (t === "i") panel.requestInterrupt()
     else if (t === "w") panel.requestExplain()
     else if (t === "v") panel.requestPeek()
+    else if (t === "m") panel.hostsRequested()
   }
 
   // How far a peek is scrolled back from its newest line. Kept here, because the
