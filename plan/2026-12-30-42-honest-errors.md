@@ -247,6 +247,14 @@ Revert the merge commit. No stored data or file format changes.
   `tests/shared-store.sh`.
 - Step 3: `tests/ui-model.cjs:124` was meant to check that the text-size file is
   watched, but matched the hosts file's line. It now names the right handler.
+- Step 3: a hosts-file change queued during a read was never read, because
+  Quickshell ignores a `reload()` made inside the FileView's own handler. The
+  text-size code this step copied (`HerdrModel.qml`, `textFileLoaded`) had the
+  same fault since 1.x, so both are fixed the same way.
+- Step 3: the hidden-sessions notice stays first and the hosts follow it, and the
+  error line wraps only in the menu, as the design says.
+- Step 3: a host named like something every JavaScript object has, for example
+  `constructor`, is not accepted.
 - Evidence for the script suite comes from running it in independent parts at
   the same time. The case names were compared with a full serial run.
 
@@ -259,6 +267,8 @@ Revert the merge commit. No stored data or file format changes.
 - 3 red: `node tests/session-actions.cjs` → "Missing function: hostsLoaded"; `node tests/ui-card.cjs` → "the error line wraps to three lines"
 - 3: `node tests/session-actions.cjs`, `node tests/ui-model.cjs`, `node tests/ui-card.cjs` → exit 0
 - 3: `bash tests/shared-store.sh` → exit 0, with the three late-hosts PASS lines
+- 3 red: `bash tests/text-scale.sh` with the old `HerdrModel.qml` → "FAIL: the queued read never ended"
+- 3: `bash tests/text-scale.sh`, `bash tests/shared-store.sh` → exit 0 at 4818dbb
 - 4 red: `node tests/ui-model.cjs` → "AssertionError: error"; `node tests/legacy-menu.cjs` → "a folder keeps its double spaces"; `bash tests/herdr-sessions.sh` → FAIL 107 an oversized file
 - 4: `bash tests/herdr-sessions.sh` → 316 ok, 0 FAIL; all eight `tests/*.cjs` and six QML harnesses exit 0
 - 5: `for f in bin/* tests/*.sh; do bash -n "$f" || exit 1; done` → exit 0
@@ -284,3 +294,15 @@ READY. The manager reproduced F1, F4 and F5 and confirmed the rest by reading.
 - codex r1 F5 the size check misses trailing newlines, and the order of checks was not stated => fixed (plan/2026-12-30-42-honest-errors.md)
 - codex r1 F6 the ssh keepalive cannot help the list and would change other actions => fixed (plan/2026-12-30-42-honest-errors.md)
 - codex r1 F7 six suites already stop when mktemp fails, and the oversized session case was unclear => fixed (plan/2026-12-30-42-honest-errors.md)
+
+Codex (`gpt-6.2-astra`, medium) reviewed the diff at 303c802 on 2026-12-30: NOT
+READY. It could not run the suites that need temporary files. The manager ran
+them all.
+
+- codex-diff r1: 6 findings
+- codex-diff r1 F1 a host called `constructor` shows an error that is not one => fixed (4818dbb)
+- codex-diff r1 F2 a reason that only starts with the host's letters is shown without the host => fixed (4818dbb)
+- codex-diff r1 F3 a host problem hides the "sessions not shown" notice => fixed (4818dbb)
+- codex-diff r1 F4 no test polls a good host from a file that also has a bad name => fixed (4818dbb)
+- codex-diff r1 F5 the test for a change during a read did not make the two overlap => fixed (4818dbb)
+- codex-diff r1 F6 the error line also wrapped in the bar panel => fixed (4818dbb)
