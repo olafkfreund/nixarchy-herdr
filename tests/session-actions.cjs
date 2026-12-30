@@ -39,6 +39,13 @@ const context = { root: { script: 'herdr-sessions' }, ownerToken: token, dismiss
                     const run = { ...props, out: '', code: 0, gotOut: false, gotExit: false, done: false,
                                   running: false, destroyed: false, destroy() { this.destroyed = true; } };
                     this.runs.push(run); return run; } } };
+// What a case puts in `sessions` by hand is the whole list, unless a filter is on.
+{
+  let shown = [];
+  context.allSessions = []; context.filterText = '';
+  Object.defineProperty(context, 'sessions', { get: () => shown,
+    set(v) { shown = v; if (context.filterText === '') context.allSessions = v; } });
+}
 const resetSlots = () => {
   const pair = { token, alive: true,
     action: { kind: 'action', owner: token, running: false, meta: {} },
@@ -98,7 +105,8 @@ for (const name of ['validName', 'validPane', 'run', 'openSession', 'focusAgent'
                     'activateCursor', 'errorLine', 'badgeColor', 'nextBackoff', 'appConfigLine',
                     'settle', 'notify', 'requestExplain', 'explainStore', 'explainStartFailed',
                     'endExplainRun', 'applyExplain', 'hideExplain', 'syncExplain',
-                    'parseHosts', 'hostsLoaded', 'hostsReload', 'hostReason']) {
+                    'parseHosts', 'hostsLoaded', 'hostsReload', 'hostReason',
+                    'agentPlace', 'filterRows', 'setFilter', 'filterNote', 'hiddenByFilter', 'agentCalls', 'statusMark', 'jumpCursor']) {
   const match = fnSource(name);
   assert.ok(match, `Missing function: ${name}`);
   vm.runInContext(match[0], context);
@@ -275,7 +283,7 @@ const fresh = () => {
   Object.assign(context, {
     actionProc: { running: false, kind: 'action' }, killProc: { running: false, kind: 'kill' },
     actionError: '',
-    hostState: { razer: 'ok' }, hostNames: [], hostSessions: {}, sessions: [], localSessions: [],
+    filterText: '', hostState: { razer: 'ok' }, hostNames: [], hostSessions: {}, sessions: [], localSessions: [],
     remote: true, opened: true, pollGen: 0, cursor: -1, cursorPlaced: false,
     reachable: true, errorText: '', hiddenSessions: 0, unreadableCount: 0,
     runningCount: 0, blockedCount: 0, workingCount: 0, doneCount: 0, agentCount: 0,
@@ -1549,3 +1557,132 @@ console.log('PASS: the error line order, no destroy button on app rows, the i ke
   assert.match(modelSource, /createObject\(root, \{ gen: explainGen, key: key, command: command \}\)/);
   console.log('PASS: explain runs per request, drops late and swapped answers, and runs nothing unasked');
 }
+
+// #44: the filter. Every word must occur in the row; what is drawn, walked and
+// acted on is one list, and what is looked up again later is the whole one.
+{
+  const agent = (pane, title, status, more) => ({ pane, title, status, ...more });
+  const load = () => {
+    fresh();
+    Object.assign(context, { listed: true, hcAvailable: true, appError: '', appStale: false, appHostSessions: [], hostNames: ['razer'] });
+    context.localSessions = [
+      { name: 'default', isDefault: true, running: true, agents: 3, blocked: 1, projects: ['billing-api'], agentList: [
+        agent('w1:p1', 'Drop the invoice table', 'blocked', { workspace: 'Migration', tab: 'db' }),
+        agent('w1:p2', 'Fix (a.*b) parser', 'working'), agent('w1:p3', undefined, 'idle')] },
+      { name: '9', running: false, agentList: [] }];
+    context.hostSessions = { razer: [{ kind: '', host: 'razer', name: 'train', running: true, agentList: [agent('w1:p1', 'Invoice search', 'done')] }] };
+    context.appSessions = [{ kind: 'app', host: '', spaceId: 's', name: 'studio', running: true, blocked: 1, agentList: [
+      agent('t1', 'Mix', 'error'), agent('t2', 'Master', 'working')] }];
+    context.rebuild();
+  };
+  const shown = (text) => { context.setFilter(text); return Array.from(context.navRows, (r, i) => {
+    const s = context.sessionAt(i), a = context.agentAt(i); return s.name + (a ? '/' + a.pane : ''); }); };
+  load();
+  const ALL = ['default/w1:p1', 'default/w1:p2', 'default/w1:p3', '9', 'studio/t1', 'studio/t2', 'train/w1:p1'];
+  for (const [text, want] of [
+    ['', ALL], ['   ', ALL],
+    ['razer', ['train/w1:p1']], ['TRAIN', ['train/w1:p1']], ['shared', ALL.slice(0, 3)],
+    ['billing', ALL.slice(0, 3)], ['migration', ['default/w1:p1']], ['db', ['default/w1:p1']],
+    ['invoice', ['default/w1:p1', 'train/w1:p1']], ['invoice razer', ['train/w1:p1']], ['razer invoice', ['train/w1:p1']],
+    ['needs you', ['default/w1:p1']], ['blocked', ['default/w1:p1']], ['ready', ['default/w1:p3']], ['error', ['studio/t1']],
+    ['stopped', ['9']], ['workspace 9', ['9']], ['desktop app', ['studio/t1', 'studio/t2']],
+    ['.*', ['default/w1:p2']], ['(', ['default/w1:p2']], ['[', []], ['nothing like it', []],
+  ]) assert.deepEqual(shown(text), want, JSON.stringify(text));
+  assert.equal(context.emptyText(), 'Nothing matches. Esc clears the filter.');
+  assert.equal(context.cursor, -1);
+  assert.deepEqual(shown(''), ALL);
+  assert.ok(context.cursor >= 0, 'clearing selects a row again');
+  assert.equal(context.filterNote(), '');
+
+  // The rest of a filtered session stays as it was, and so do the totals.
+  shown('invoice');
+  assert.equal(context.sessions[0].agents, 3); assert.equal(context.sessions[0].rowId, context.allSessions[0].rowId);
+  assert.equal(context.sessions[1].kind, '', 'a remote row keeps its empty kind');
+  assert.equal(context.allSessions[0].agentList.length, 3, 'the whole list is not touched');
+  assert.equal(context.agentCount, 3); assert.equal(context.blockedCount, 2);
+  assert.equal(context.filterNote(), '2 of 7 \u00b7 1 hidden needs you', 'the app error counts, as on the badge');
+  assert.equal(context.filterNote(true), '2/7 \u25b21', 'the short one, for a small card');
+  shown('stopped'); assert.equal(context.filterNote(), '1 of 7 \u00b7 3 hidden need you');
+
+  // Typing: the row stays selected while it matches, else the loudest is.
+  load(); context.cursor = 1; shown('parser'); assert.equal(context.agentAt(context.cursor).pane, 'w1:p2');
+  load(); context.cursor = 1; shown('invoice'); assert.equal(context.agentAt(context.cursor).pane, 'w1:p1');
+
+  // A poll takes the selected row out: nothing is selected, and stays so.
+  load(); shown('working'); context.cursor = context.navRows.findIndex((r, i) => context.agentAt(i).pane === 't2');
+  context.cursorPlaced = true;
+  context.localSessions[0].agentList.push(agent('w1:p4', 'x', 'working'));
+  context.appSessions = [{ ...context.appSessions[0], agentList: [agent('t2', 'Master', 'idle'), agent('t3', 'New', 'working')] }];
+  for (let i = 0; i < 2; i++) {
+    context.rebuild();
+    assert.equal(context.cursor, -1, 'poll ' + i);
+    context.requestInterrupt(); context.requestExplain(); context.requestPrompt(); context.activateCursor();
+    assert.equal(context.actionProc.running, false); assert.equal(context.confirmOpen, false);
+  }
+  context.moveCursor(1); assert.equal(context.cursor, 0, 'the arrows start again');
+  // Without a filter the old rule stays.
+  load(); context.cursorPlaced = true; context.cursor = 6; context.hostSessions = {}; context.rebuild();
+  assert.equal(context.cursor, 5);
+
+  // Two agents herdr gave no pane look the same: neither may stand in for the other.
+  load(); context.appSessions = []; context.hostSessions = {};
+  context.localSessions = [{ name: 'n', running: true, agentList: [agent('', 'Alice', 'working'), agent('', 'Bob', 'working')] }];
+  context.rebuild(); context.setFilter('working'); context.cursor = 0; context.cursorPlaced = true;
+  context.localSessions[0].agentList[0].status = 'idle'; context.rebuild();
+  assert.equal(context.cursor, -1, 'Bob is not Alice');
+  load(); context.localSessions = [{ name: 'n', running: true, agentList: [agent('', 'Alice', 'working')] }];
+  context.rebuild(); context.setFilter('alice'); context.rebuild();
+  assert.equal(context.agentAt(context.cursor).title, 'Alice', 'the only one without a pane is kept');
+
+  // Typing lands on an error before an idle row.
+  load(); context.localSessions = [{ name: 'n', running: true, agentList: [
+    agent('w1:p1', 'other', 'working'), agent('w1:p2', 'match a', 'idle'), agent('w1:p3', 'match b', 'error')] }];
+  context.appSessions = []; context.hostSessions = {}; context.rebuild(); context.cursor = 0; context.setFilter('match');
+  assert.equal(context.agentAt(context.cursor).pane, 'w1:p3');
+
+  // A question outlives its row leaving the filter, and names what is hidden.
+  load(); shown('blocked'); context.askKill(context.sessionAt(0));
+  assert.match(context.confirmMessage(), /The filter hides 2 of its agents\.$/);
+  context.localSessions[0].agentList[0].status = 'idle'; context.rebuild();
+  assert.equal(context.sessions.length, 0);
+  assert.match(context.confirmMessage(), /The filter hides 3 of its agents\.$/);
+  context.confirmPending();
+  assert.deepEqual(Array.from(context.killProc.command), ['herdr-sessions', 'kill', 'default']);
+  load(); context.askKill(context.sessionAt(0)); assert.doesNotMatch(context.confirmMessage(), /filter/); context.closeConfirm();
+  load(); shown('studio error'); context.cursor = 0; context.askKill(context.sessionAt(0));
+  context.appSessions[0].agentList[0].status = 'working'; context.rebuild(); context.confirmPending();
+  assert.equal(context.killProc.command[2], 't1');
+
+  load(); context.setFilter('zzz'); context.localSessions = []; context.appSessions = []; context.hostSessions = {}; context.rebuild();
+  assert.notEqual(context.emptyText(), 'Nothing matches. Esc clears the filter.', 'no rows at all has its own reasons');
+  assert.match(modelSource, /closeConfirm\(\)\n      hideExplain\(\)\n      setFilter\(""\)/, 'closing clears it');
+  context.setFilter('');
+}
+console.log('PASS: the filter leaves matching rows, and no key acts on another one');
+
+// #44: Tab. Blocked, then errors, then done, each in the order drawn; around and around.
+{
+  fresh();
+  const load = (...statuses) => {
+    context.setFilter('');
+    context.localSessions = statuses.map((list, i) => ({ name: 's' + i, running: true,
+      agentList: list.map((status, j) => ({ pane: `w${i}:p${j}`, title: status, status })) }));
+    context.rebuild(); context.cursorPlaced = true;
+  };
+  const at = () => { const a = context.agentAt(context.cursor); return a ? a.pane : ''; };
+  const walk = (dir, n) => Array.from({ length: n }, () => { context.jumpCursor(dir); return at(); });
+  const mixed = [['done', 'idle', 'blocked'], [], ['error', 'working', 'done'], ['blocked']];
+  const order = ['w0:p2', 'w3:p0', 'w2:p0', 'w0:p0', 'w2:p2'];
+  load(...mixed); context.cursor = 1;
+  assert.deepEqual(walk(1, 6), [...order, order[0]], 'forward, and around');
+  load(...mixed); context.cursor = 1;
+  assert.deepEqual(walk(-1, 6), [...order.slice().reverse(), order[4]], 'back, and around');
+  load(...mixed); context.cursor = -1; assert.deepEqual(walk(1, 1), ['w0:p2'], 'from no row');
+  load(['idle', 'done']); context.cursor = 0; assert.deepEqual(walk(1, 2), ['w0:p1', 'w0:p1'], 'only one');
+  load(['idle', 'working']); context.cursor = 1; assert.deepEqual(walk(1, 1), ['w0:p1'], 'none: it stays');
+  load(); context.cursor = -1; context.jumpCursor(1); assert.equal(context.cursor, -1);
+  load(...mixed); context.setFilter('s2'); assert.equal(at(), 'w2:p0', 'typing lands on the error');
+  assert.deepEqual(walk(1, 3), ['w2:p2', 'w2:p0', 'w2:p2'], 'only what the filter shows');
+  context.setFilter('');
+}
+console.log('PASS: Tab visits who needs you, blocked first');

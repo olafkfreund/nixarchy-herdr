@@ -20,9 +20,11 @@ Middle-click the bar icon  → Refresh the bar counts
 ── Move ──────────────────────────
 DOWN  /  j                 → Next row
 UP  /  k                   → Previous row
+TAB  /  SHIFT + TAB        → Next or previous agent that needs you, blocked first
+/                          → Filter by host, session, project, title or status
 ── Act ───────────────────────────
 RETURN  /  SPACE           → Jump to the agent, open the session, or start a stopped one
-o                          → Open the session under the cursor
+o                          → Open the session, or go to the desktop-app agent, under the cursor
 x                          → Destroy what the row allows: kill, delete or end the agent (asks first)
 SHIFT + K                  → Destroy, same as x
 i                          → Interrupt the desktop-app agent under the cursor
@@ -31,7 +33,10 @@ w                          → Why a classic herdr agent is in its state; again 
 CTRL + =  /  -  /  0       → Text size, also in an input line
 ?                          → Show this sheet
 r                          → Refresh
-ESCAPE                     → Close
+ESCAPE                     → Clear the filter, or close
+── Filter line (after /) ─────────
+RETURN                     → Back to the list, filter kept
+ESCAPE                     → Clear the filter
 ── Menu only ─────────────────────
 n                          → New session on the host under the cursor
 a                          → Prompt the agent under the cursor

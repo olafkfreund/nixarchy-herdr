@@ -9,7 +9,7 @@ const calls = [];
 const rec = (name) => (...a) => calls.push([name, ...a]);
 const panel = {
   cursor: 0, pinnable: true, session: { kind: 'classic', running: true },
-  sessionAt() { return this.session; },
+  sessionAt() { return this.session; }, agentAt: () => ({ pane: 't2' }), focusAgent: rec('focus'),
   openSession: rec('open'), askKill: rec('kill'), askDelete: rec('delete'), close: rec('close'),
   togglePin: rec('pin'), refresh: rec('refresh'), requestNew: rec('new'), requestPrompt: rec('prompt'),
   requestInterrupt: rec('interrupt'), requestExplain: rec('explain'), textBigger: rec('bigger'), textSmaller: rec('smaller'),
@@ -20,7 +20,7 @@ const ctx = {
     resolvedUrl: (p) => ({ toString: () => `file:///x/${p}` }) },
   Quickshell: { execDetached: rec('exec') },
 };
-ctx.card = ctx;
+ctx.card = ctx; ctx.openFilter = rec('filter');
 vm.createContext(ctx);
 vm.runInContext('function destroyCursor() ' + source.match(/onDeleteRequested: (\{[^]*?\n  \})/)[1], ctx);
 for (const name of ['scrollTarget', 'openKeys', 'handleTextKey']) {
@@ -33,7 +33,7 @@ const key = (t, mods = 0) => { calls.length = 0; ctx.handleTextKey(t, mods); ret
 // key routing
 for (const [t, want] of [['+', 'bigger'], ['=', 'bigger'], ['-', 'smaller'], ['0', 'reset'],
                          ['o', 'open'], ['p', 'pin'], ['r', 'refresh'], ['n', 'new'], ['a', 'prompt'],
-                         ['i', 'interrupt'], ['w', 'explain'], ['K', 'kill']]) {
+                         ['i', 'interrupt'], ['w', 'explain'], ['/', 'filter'], ['K', 'kill']]) {
   assert.equal(key(t), want, t);
   assert.equal(key(t, ctx.Qt.ShiftModifier), want, `shift ${t}`);
   assert.equal(key(t, ctx.Qt.AltModifier), '', `alt ${t}`);
@@ -55,6 +55,7 @@ for (const [session, want] of [[{ kind: 'classic', running: true }, 'kill'],
   calls.length = 0; ctx.destroyCursor();
   assert.equal(calls.map((c) => c[0]).join(','), want, JSON.stringify(session));
   assert.equal(key('K'), want);
+  assert.equal(key('o'), session.kind === 'app' ? 'focus' : 'open');
 }
 panel.session = null; calls.length = 0; ctx.destroyCursor(); assert.equal(calls.length, 0);
 
@@ -72,8 +73,8 @@ assert.equal(st(0, 100, 10, 20, 0, 50), 0, 'content shorter than the view');
 assert.ok(!/Qt\.darker\(/.test(source), 'no Qt.darker');
 assert.ok(!/\b(column|columnOpen|columnRow|columnDestroy|lastColumnFor|moveColumn|cycleColumn|clampColumn|cursorInBody)\b/.test(
   source.replace(/\/\/.*$/gm, '').replace(/agentColumn/g, '')), 'no U5 symbols');
-assert.ok(!/onTabRequested/.test(source));
-assert.ok(!/^\s*Keys\.onPressed/m.test(source), 'no Keys.onPressed on the catcher');
+assert.match(source, /onTabRequested: function \(direction\) \{ panel\.jumpCursor\(direction\) \}/);
+assert.ok(!/^  Keys\.onPressed/m.test(source), 'no Keys.onPressed on the catcher');
 assert.ok(/Accessible\.focused: panel\.cursorOnAgent\(/.test(source));
 assert.ok(/Accessible\.focused: panel\.cursorOnSession\(row\.index\) && !panel\.agentAt/.test(source));
 for (const n of ['Open session', 'Kill server', 'Delete session', 'Pin', 'Unpin'])
@@ -84,10 +85,10 @@ assert.match(source, /forceLayout\(\)/, 'agent rows are laid out before their po
 assert.equal((source.match(/enabled: panel\.pinnable !== false/g) || []).length, 3);
 assert.ok(/context: Qt\.WindowShortcut/.test(source));
 assert.ok(/ConfirmOverlay \{/.test(source) && !/ConfirmDialog \{/.test(source));
-assert.ok(/footer\.height/.test(source) && /var count = 3/.test(source));
+assert.ok(/baseChrome \+ \(footer\.visible \? footer\.height/.test(source) && /var count = 2/.test(source));
 assert.ok(/panel\.togglePin\(false\)/.test(source));
-assert.ok(/n new · a ask · i stop · x end · ± size · \? keys/.test(source));
-assert.ok(/o open · i stop · x end · ± size · \? keys/.test(source));
+assert.ok(/n new · a ask · i stop · x end · \/ filter · \? keys/.test(source));
+assert.ok(/o open · i stop · x end · \/ filter · \? keys/.test(source));
 assert.ok(/text: panel\.emptyText\(\)/.test(source));
 assert.match(source, /if \(hostBox\.visible\) \{ count \+= 1; height \+= hostBox\.height \}/);
 // App config line (#34): its own box, independent of the error line, urgent,

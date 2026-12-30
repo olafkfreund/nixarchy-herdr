@@ -44,8 +44,13 @@ PanelKeyCatcher {
   // rule are always there, the warning and the empty line only sometimes, and
   // a Column puts a gap under each of them.
   readonly property real chrome: {
-    var count = 3
-    var height = headerRow.height + rule.height + footer.height
+    return card.baseChrome + (footer.visible ? footer.height + content.spacing : 0)
+  }
+
+  readonly property real baseChrome: {
+    var count = 2
+    var height = headerRow.height + rule.height
+    if (filterBox.visible) { count += 1; height += filterBox.height }
     if (hostBox.visible) { count += 1; height += hostBox.height }
     if (staleBox.visible) { count += 1; height += staleBox.height }
     if (configBox.visible) { count += 1; height += configBox.height }
@@ -53,8 +58,8 @@ PanelKeyCatcher {
     return height + content.spacing * count
   }
 
-  readonly property real listCap:
-    Math.max(Style.space(40), card.maxHeight - card.chrome)
+  // On a short card the gaps and the footer give way first, then the list.
+  readonly property real listCap: Math.max(Style.space(16), card.maxHeight - card.chrome)
 
   // One width for every status mark, so the titles keep one left edge.
   readonly property int markWidth: Math.round(Style.space(14) * card.panel.textScale)
@@ -96,7 +101,50 @@ PanelKeyCatcher {
     return Math.max(originY, Math.min(y, originY + contentHeight - height))
   }
 
+  // A row that slides under a resting pointer must not select itself: `i` acts
+  // on the selected row without asking. Only a moving pointer selects.
+  // Measured in the window, because the menu's card moves when its list changes.
+  PointerMoveGate { id: pointerGate; referenceItem: card.Window.contentItem }
+
+  // Whether keys land in here: the list's own, or the filter line's.
+  readonly property bool hasKeys: activeFocus || filterField.activeFocus
+
+  // The filter line. Its text is the model's, so both cards of the bar show it.
+  property bool filterOpen: false
+
+  function openFilter() {
+    filterOpen = true
+    filterField.forceActiveFocus()
+  }
+
+  // Back to the list; what was typed stays on.
+  function leaveFilter() {
+    if (panel.filterText.trim() === "") panel.setFilter("")
+    filterOpen = false
+    card.forceActiveFocus()
+  }
+
+  function clearFilter() {
+    panel.setFilter("")
+    leaveFilter()
+  }
+
+  Connections {
+    target: card.panel
+    function onFilterTextChanged() {
+      if (filterField.text !== card.panel.filterText) filterField.text = card.panel.filterText
+    }
+    function onOpenedChanged() {
+      pointerGate.reset()
+      if (card.panel.opened) return
+      card.filterOpen = false
+      // Not forceActiveFocus: only which item gets the keys next time.
+      card.focus = true
+    }
+  }
+
   function beginConfirm() {
+    filterOpen = false
     destroyConfirm.dialog.selectedIndex = 0
     Qt.callLater(function() { destroyConfirm.forceActiveFocus() })
   }
@@ -117,7 +165,12 @@ PanelKeyCatcher {
     else if (t === "-") panel.textSmaller()
     else if (t === "0") panel.textReset()
     else if (t === "?") card.openKeys()
-    else if (t === "o" && session) panel.openSession(session)
+    else if (t === "/") card.openFilter()
+    else if (t === "o" && session) {
+      // The agent itself on an app row: its space is not a thing to open.
+      if (session.kind === "app") panel.focusAgent(session, panel.agentAt(panel.cursor))
+      else panel.openSession(session)
+    }
     else if (t === "K") card.deleteRequested()
     else if (t === "p" && panel.pinnable !== false) panel.togglePin(true)
     else if (t === "r") panel.refresh()
@@ -137,9 +190,13 @@ PanelKeyCatcher {
   // While the dialog is up the panel's own keys are off, so Escape closes
   // the question rather than the whole panel, and Enter answers it rather
   // than opening whatever the cursor was on.
-  blocked: panel.confirmOpen
-  onCloseRequested: panel.close()
+  blocked: panel.confirmOpen || filterField.activeFocus
+  onCloseRequested: {
+    if (panel.filterText !== "") card.clearFilter()
+    else panel.close()
+  }
   onMoveRequested: function(dx, dy) { if (dy !== 0) panel.moveCursor(dy) }
+  onTabRequested: function (direction) { panel.jumpCursor(direction) }
   // Only activateRequested, never returnRequested as well: Enter fires
   // both, and a handler on each runs the action twice.
   onActivateRequested: panel.activateCursor()
@@ -178,7 +235,7 @@ PanelKeyCatcher {
   Column {
     id: content
     anchors.fill: parent
-    spacing: Style.space(6)
+    spacing: Style.space(card.maxHeight < Style.space(110) ? 2 : 6)
 
     // ------------------------------------------------------- header
     //
@@ -267,6 +324,73 @@ PanelKeyCatcher {
     }
 
     PanelSeparator { id: rule; width: parent.width }
+
+    Item {
+      id: filterBox
+      width: parent.width
+      height: filterField.implicitHeight + Style.space(2)
+      visible: card.filterOpen || panel.filterText !== ""
+
+      Text {
+        id: filterSlash
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+        text: "/"
+        textFormat: Text.PlainText
+        font.family: panel.fontFamily
+        font.pixelSize: filterField.font.pixelSize
+        color: panel.accent
+        Accessible.ignored: true
+      }
+
+      TextInput {
+        id: filterField
+        anchors.left: filterSlash.right
+        anchors.leftMargin: Style.space(6)
+        anchors.right: filterCount.left
+        anchors.rightMargin: Style.space(6)
+        anchors.verticalCenter: parent.verticalCenter
+        clip: true
+        maximumLength: 100
+        selectByMouse: true
+        font.family: panel.fontFamily
+        font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
+        color: panel.foreground
+        Accessible.name: "Filter"
+        Component.onCompleted: text = card.panel.filterText
+        onTextEdited: panel.setFilter(text)
+        // A click in the line opens it as well.
+        onActiveFocusChanged: if (activeFocus) card.filterOpen = true
+
+        // The card's own keys are off while this has the focus, so every one
+        // that should not be text is named here.
+        Keys.onPressed: function (event) {
+          event.accepted = true
+          if (event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) return
+          if (event.key === Qt.Key_Escape) card.clearFilter()
+          else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) card.leaveFilter()
+          else if (event.key === Qt.Key_Down) panel.moveCursor(1)
+          else if (event.key === Qt.Key_Up) panel.moveCursor(-1)
+          else if (event.key === Qt.Key_Backtab || event.key === Qt.Key_Tab)
+            panel.jumpCursor(event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) ? -1 : 1)
+          else event.accepted = false
+        }
+      }
+
+      // Short when the long one would leave no room to type.
+      Text {
+        id: filterCount
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        text: longCount.advanceWidth > parent.width * 0.6 ? panel.filterNote(true) : panel.filterNote()
+        textFormat: Text.PlainText
+        font: filterField.font
+        color: Qt.alpha(panel.foreground, .82)
+        Accessible.role: Accessible.StaticText
+        Accessible.name: panel.filterNote()
+        TextMetrics { id: longCount; font: filterField.font; text: panel.filterNote() }
+      }
+    }
 
     // How each host answered, in the menu; the bar panel has no lines here.
     Column {
@@ -388,7 +512,7 @@ PanelKeyCatcher {
         // The session is lit whenever the cursor is anywhere inside it, so
         // the action buttons on the right stay reachable while you walk
         // the agents underneath.
-        readonly property bool active: panel.cursorOnSession(row.index) || rowMouse.containsMouse
+        readonly property bool active: panel.cursorOnSession(row.index)
 
         width: list.width - (list.interactive ? Style.space(10) : 0)
         height: rowContent.implicitHeight + Style.space(10)
@@ -406,7 +530,7 @@ PanelKeyCatcher {
           anchors.fill: parent
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
-          onContainsMouseChanged: if (containsMouse) panel.cursorToSession(row.index)
+          onPositionChanged: function (mouse) { if (pointerGate.moved(this, mouse)) panel.cursorToSession(row.index) }
           onClicked: panel.openSession(row.modelData)
         }
 
@@ -565,8 +689,7 @@ PanelKeyCatcher {
                 // there and sits under it a shade back, and the state sits
                 // out right in its own colour. Give any two of them the
                 // same weight and the panel turns into a wall of text.
-                readonly property bool lit: agentMouse.containsMouse
-                  || panel.cursorOnAgent(row.index, agentRow.index)
+                readonly property bool lit: panel.cursorOnAgent(row.index, agentRow.index)
                 readonly property bool wants: panel.agentWants(modelData.status)
 
                 // An agent that wants something colours its whole line and not
@@ -748,7 +871,7 @@ PanelKeyCatcher {
                   anchors.topMargin: agentRow.baseHeight
                   visible: agentRow.explained
                   hoverEnabled: true
-                  onContainsMouseChanged: if (containsMouse) panel.cursorToAgent(row.index, agentRow.index)
+                  onPositionChanged: function (mouse) { if (pointerGate.moved(this, mouse)) panel.cursorToAgent(row.index, agentRow.index) }
                   onClicked: {}
                 }
 
@@ -760,7 +883,7 @@ PanelKeyCatcher {
                   height: agentRow.baseHeight
                   hoverEnabled: true
                   cursorShape: Qt.PointingHandCursor
-                  onContainsMouseChanged: if (containsMouse) panel.cursorToAgent(row.index, agentRow.index)
+                  onPositionChanged: function (mouse) { if (pointerGate.moved(this, mouse)) panel.cursorToAgent(row.index, agentRow.index) }
                   onClicked: panel.focusAgent(row.modelData, agentRow.modelData)
                 }
               }
@@ -866,9 +989,11 @@ PanelKeyCatcher {
     Text {
       id: footer
       width: parent.width
+      visible: card.maxHeight - card.baseChrome - height - content.spacing
+        >= (list.visible ? Style.space(40) : 0)
       text: panel.pinnable === false
-        ? "n new · a ask · i stop · x end · ± size · ? keys"
-        : "o open · i stop · x end · ± size · ? keys"
+        ? "n new · a ask · i stop · x end · / filter · ? keys"
+        : "o open · i stop · x end · / filter · ? keys"
       textFormat: Text.PlainText
       elide: Text.ElideRight
       font.family: panel.fontFamily

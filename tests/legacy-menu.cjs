@@ -16,7 +16,7 @@ const vm = require('node:vm');
   m.promptProc = { running: false };
   m.herd = { actionError: '', script: 'herdr-sessions', started: [],
     newSession(host, name) { this.started.push(name); return this.ok; }, ok: true,
-    agentBusy: () => false, targetStatus: () => 'idle', sessions: [],
+    agentBusy: () => false, targetStatus: () => 'idle', sessions: [], allSessions: [],
     sessionAt: () => ({ name: 's', host: '' }), agentAt: () => ({ pane: 'w1:p1', title: 't' }),
     cleanTitle: (x) => x, hostAtCursor: () => '', cursor: 0 };
   vm.createContext(m);
@@ -122,7 +122,8 @@ const vm = require('node:vm');
   // An app agent: the target is captured with its kind, and survives the cursor moving.
   const appRow = { kind: 'app', name: 'space', spaceId: 'sp1', host: 'razer',
     agentList: [{ pane: 'razer/t3', title: 'lead', status: 'idle' }] };
-  Object.assign(m.herd, { sessions: [appRow], sessionAt: () => appRow, agentAt: () => appRow.agentList[0],
+  // A filter hides the row (#44): only the whole list still has it.
+  Object.assign(m.herd, { sessions: [], allSessions: [appRow], sessionAt: () => appRow, agentAt: () => appRow.agentList[0],
     hostAtCursor: () => 'razer', notLive: false, asked: [],
     appRowNotLive(x) { this.asked.push(x); return this.notLive; },
     newAppSpace(host, name, dir) { this.started.push(['app', host, name, dir]); return true; } });
@@ -137,7 +138,7 @@ const vm = require('node:vm');
 
   // --force only after the busy confirmation; never through --host
   m.newField.text = 'go';
-  m.herd.agentBusy = (st) => st === 'working';
+  m.herd.agentBusy = (st) => st === 'working' || st === 'unknown';
   m.promptConfirm.dialog.selectedIndex = 1;
   m.submitPrompt(false);
   assert.equal(m.root.promptConfirmOpen, true);

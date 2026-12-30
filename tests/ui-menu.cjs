@@ -14,7 +14,7 @@ m.card = { forceActiveFocus() {} };
 m.promptConfirm = { dialog: { selectedIndex: 0 }, forceActiveFocus() {} };
 m.waitTimer = { running: false };
 m.promptProc = { running: false, gotOut: false, gotExit: false };
-m.herd = { actionError: '', script: 'hs', agentBusy: () => false, sessions: [],
+m.herd = { actionError: '', script: 'hs', agentBusy: () => false, allSessions: [],
   sessionAt: () => ({ name: 's', host: '' }), agentAt: () => ({ pane: 'p', title: 't' }),
   cleanTitle: (x) => x, hostAtCursor: () => '', cursor: 0 };
 vm.createContext(m);

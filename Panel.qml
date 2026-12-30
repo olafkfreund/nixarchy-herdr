@@ -350,7 +350,7 @@ Panel {
     // the way every real window on this desktop does: lit when it has it, a
     // quiet line when it does not.
     readonly property real borderWidth: Math.max(1, Style.space(2))
-    readonly property bool active: pinCard.activeFocus
+    readonly property bool active: pinCard.hasKeys
     readonly property var borderSpec: active
       ? Border.surfaceSpec("popups", "border", Commons.Color.popups.border, borderWidth)
       : Border.flat(Qt.rgba(root.foreground.r, root.foreground.g,
