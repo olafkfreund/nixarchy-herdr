@@ -69,6 +69,7 @@ case "$1 ${2-}" in
       "$pad" "${FAKE_TABS:-[]}" "$agents" ;;
   "agent prompt")
     printf 'prompt-pid %s\n' "$$" >> "$FAKE_LOG"
+    if [[ ${FAKE_IGNORE_TERM-} == 1 ]]; then trap '' TERM; fi
     # exec, so the pid logged is the one waiting and a TERM to it ends the wait.
     [[ -z ${FAKE_PROMPT_SLEEP-} ]] || exec sleep "$FAKE_PROMPT_SLEEP" >/dev/null 2>&1
     exit "${FAKE_PROMPT_RC:-0}" ;;
@@ -1700,5 +1701,63 @@ for pane in w1:p2 _a:1; do
   "$script" explain s1 "$pane" >/dev/null
   check "109 $pane still reaches herdr" grep -qxF -- "$pane" "$FAKE_LOG"
 done
+
+# Case 110: a prompt whose herdr ignores TERM still ends, wherever it runs. The
+# four runs go at once, each with its own log.
+reset
+mkdir -p "$tmp/short"
+FAKE_REAL_TIMEOUT=$(command -v timeout)
+export FAKE_REAL_TIMEOUT
+cat > "$tmp/short/timeout" <<'FAKE'
+#!/bin/bash
+# The real timeout, with the prompt's own limits cut down to FAKE_LIMIT.
+args=()
+for arg in "$@"; do
+  case $arg in 300) arg=$FAKE_LIMIT ;; 310) arg=$((FAKE_LIMIT + 10)) ;; esac
+  args+=("$arg")
+done
+exec "$FAKE_REAL_TIMEOUT" "${args[@]}"
+FAKE
+chmod +x "$tmp/short/timeout"
+prompt_run() { # <name> <limit> <script arguments...>
+  local name=$1 limit=$2
+  shift 2
+  : > "$tmp/p-$name.log"
+  PATH="$tmp/short:$PATH" FAKE_LOG="$tmp/p-$name.log" FAKE_LIMIT=$limit FAKE_IGNORE_TERM=1 FAKE_PROMPT_SLEEP=90 \
+    "$script" "$@" < <(printf hi) > "$tmp/p-$name.out" 2>/dev/null &
+  bg+=($!)
+}
+prompt_pid() { awk '$1 == "prompt-pid" { print $2; exit }' "$tmp/p-$1.log"; }
+# shellcheck disable=SC2317,SC2329 # called through check; older shellcheck says SC2317
+prompt_ended() { # <name> <deadline>: cleans up what it finds still running
+  local pid
+  pid=$(prompt_pid "$1")
+  [[ -n $pid ]] || return 1
+  while kill -0 "$pid" 2>/dev/null; do
+    (( SECONDS <= $2 )) || { kill -KILL "$pid"; return 1; }
+    sleep 0.1
+  done
+}
+began=$SECONDS
+prompt_run local 2 prompt s1 w1:p1
+local_pid=${bg[-1]}
+FAKE_SSH_RUN=1 prompt_run remote 2 --host h1 prompt s1 w1:p1
+remote_pid=${bg[-1]}
+prompt_run cancel 60 prompt s1 w1:p1
+cancel_pid=${bg[-1]}
+FAKE_SSH_RUN=1 FAKE_SSH_PIPE=1 prompt_run lost 60 --host h1 prompt s1 w1:p1
+for ((i = 0; i < 50; i++)); do
+  [[ -n $(prompt_pid local) && -n $(prompt_pid remote) && -n $(prompt_pid cancel) && -n $(prompt_pid lost) ]] && break
+  sleep 0.1
+done
+kill -TERM "$cancel_pid"
+check "110 cancelled: herdr is gone" prompt_ended cancel $((SECONDS + 8))
+check "110 limit reached: herdr is gone" prompt_ended local $((began + 10))
+check "110 limit reached on the host: herdr is gone" prompt_ended remote $((began + 10))
+check "110 connection lost: herdr is gone" prompt_ended lost $((began + 10))
+wait "$local_pid" "$remote_pid" 2>/dev/null || true
+check "110 limit reached: the answer is a timeout" jq -e '.ok and .status == "timeout"' "$tmp/p-local.out"
+check "110 limit reached on the host: the answer is a timeout" jq -e '.ok and .status == "timeout"' "$tmp/p-remote.out"
+stop_bg
 
 exit "$failed"

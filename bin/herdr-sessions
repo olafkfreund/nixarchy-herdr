@@ -1203,14 +1203,15 @@ cmd_prompt() {
     local remote
     # shellcheck disable=SC2016 # expanded by the remote bash, not here
     {
-      remote='t=$(cat); timeout 300 "$@" "$t" '"${wait_for[*]}"' & p=$!; trap "" PIPE; '
+      remote='t=$(cat); timeout -k 5 300 "$@" "$t" '"${wait_for[*]}"' & p=$!; trap "" PIPE; '
       remote+='while kill -0 "$p" 2>/dev/null; do '
       remote+='printf "\n" 2>/dev/null || { kill -TERM "$p"; break; }; sleep 1; done; wait "$p"'
     }
-    timeout 305 ssh "${SSH_OPTS[@]}" -- "$HOST" \
+    # Longer than the wait there and its KILL, so the answer comes from that side.
+    timeout -k 5 310 ssh "${SSH_OPTS[@]}" -- "$HOST" \
       "$(printf '%q ' bash -c "$remote" _ "${base[@]}" agent prompt "$pane")" <<<"$text" >/dev/null 2>&1 &
   else
-    timeout 300 "${base[@]}" agent prompt "$pane" "$text" "${wait_for[@]}" </dev/null >/dev/null 2>&1 &
+    timeout -k 5 300 "${base[@]}" agent prompt "$pane" "$text" "${wait_for[@]}" </dev/null >/dev/null 2>&1 &
   fi
   child=$!
   trap 'kill -TERM "$child" 2>/dev/null; exit 143' TERM INT HUP
