@@ -47,6 +47,9 @@ ShellRoot {
     return String(sentLog.text()).split("\n").filter(function (l) { return l !== "" }).map(function (l) { return JSON.parse(l) })
   }
   property int pollsBefore: 0
+  // The dot blinks in 1.2 s; steady means no dim moment for longer than that.
+  property real lastDim: 0
+  function steady() { return Date.now() - lastDim > 1800 }
   function polls() { pollLog.reload(); return String(pollLog.text()).split("\n").length }
   // The next answer of the list, asked for now.
   function answer(agents, more) {
@@ -62,6 +65,7 @@ ShellRoot {
   function add(act, ready, still) { steps.push([act, ready, still || 60]) }
   function key(k) { return function () { input.keyClick(k) } }
   function tick() {
+    if (kind === "motion" && dot() !== null) lastDim = Date.now()
     if (step >= steps.length) { timer.running = false; console.log("PASS: settings: " + kind); done(); return }
     if (!acted) { acted = true; mark = Date.now(); steps[step][0](); return }
     var waited = Date.now() - mark
@@ -119,6 +123,8 @@ ShellRoot {
       add(function () { menu.open("{}") }, function () { return card.visible && card.activeFocus && has("all", "normal", "system") })
     } else if (kind === "broken") {
       add(key(Qt.Key_Right), function () { return has("off", "normal", "system") && shown("repair or delete") })
+    } else if (kind === "unreadable") {
+      add(key(Qt.Key_Right), function () { return has("off", "normal", "system") && shown("could not read") })
     } else if (kind === "readonly" || kind === "link") {
       add(function () {}, function () { return has("blocked", "normal", "system") })
       add(key(Qt.Key_Right), function () { return has("blocked", "normal", "system") && shown("could not write") }, 300)
@@ -145,9 +151,9 @@ ShellRoot {
       add(key(Qt.Key_Escape), function () { return card.activeFocus })
       add(function () { answer([["A", "working", 1]]) }, function () { return statusIs("A", "working") })
       add(function () { answer([["A", "blocked", 2]]) }, function () { return statusIs("A", "blocked") && dot() !== null })
-      add(function () { file.setText('{"motion":"off"}') }, function () { return has("off", "normal", "off") && dot() === null }, 1600)
+      add(function () { file.setText('{"motion":"off"}') }, function () { return has("off", "normal", "off") && steady() })
       add(function () { file.setText('{}') }, function () { return dot() !== null })
-      add(function () { Style.reduceMotionOverride = true }, function () { return HerdrStore.still && dot() === null }, 1600)
+      add(function () { Style.reduceMotionOverride = true }, function () { return HerdrStore.still && steady() })
     } else if (kind === "look") {
       add(function () {}, function () {
         return find(page, function (i) { return i.modelData && i.modelData.key === "motion" }) !== null

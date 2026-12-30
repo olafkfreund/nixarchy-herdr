@@ -10,7 +10,7 @@ const c = {
   anyLocalAttached: true, anyOpen: false, demandBlocked: 0, demandWorking: 0,
   Quickshell: { execDetached: (argv) => sent.push(argv) },
   Qt: { callLater: (f) => f() },
-  settingsFile: { setText: (t) => written.push(t), reload() { c.reloads++; } }, reloads: 0,
+  settingsFile: { setText: (t) => written.push(t), reload() { c.reloads++; c.settingsReading = c.slowRead; } }, reloads: 0, slowRead: false,
   settingsReading: false, settingsReadAgain: false, settingsMissing: false,
   settingsPending: null, settingsSaveError: '', alertKept: { list: null, app: null },
 };
@@ -50,16 +50,30 @@ assert.equal(c.changeSetting('motion', 'off'), false, 'one save at a time');
 same(JSON.parse(written.pop()), { x: [1], refresh: 'slow', notify: 'blocked' }, 'other keys stay');
 c.settingsSaved(true);
 assert.equal(c.settings.notify, 'blocked');
-c.changeSetting('notify', 'all'); c.settingsSaved(false); written.pop();
+assert.equal(c.changeSetting('notify', 'all'), true); c.settingsSaved(false); written.pop();
 assert.equal(c.settings.notify, 'blocked', 'a failed save changes nothing');
 assert.equal(c.settingsSaveError, 'could not write herdr-settings.json');
 for (const [k, v] of [['notify', 'loud'], ['hosts', 'off'], ['constructor', 'off'], ['toString', '']])
   assert.equal(c.changeSetting(k, v), false, k);
+c.applySettings('{"__proto__":{"keep":1},"notify":"off"}');
+c.changeSetting('notify', 'all');
+assert.equal(written.pop(), '{\n  "__proto__": {\n    "keep": 1\n  },\n  "notify": "all"\n}\n', 'every key stays');
+c.settingsSaved(true);
+c.slowRead = true; c.settingsReload(); c.slowRead = false;
+assert.equal(c.changeSetting('notify', 'off'), false, 'not from what an unfinished read will replace');
+assert.match(c.settingsSaveError, /press again/);
+c.settingsLoaded('{}');
+c.settingsLoaded(null, true);
+assert.equal(c.settingsError, 'could not read herdr-settings.json');
+assert.equal(c.changeSetting('notify', 'all'), false, 'an unreadable file is not a missing one');
+c.settingsLoaded(null);
+assert.equal(c.settingsError, '');
+assert.equal(written.length, 0);
 c.applySettings('[]');
 assert.equal(c.changeSetting('notify', 'off'), false);
 assert.match(c.settingsSaveError, /repair or delete/);
 assert.equal(written.length, 0, 'a file that is no object is not written over');
-c.settingsReading = false; c.reloads = 0;
+c.reloads = 0;
 c.applySettings(null); c.changeSetting('motion', 'off'); c.settingsReload();
 assert.equal(c.reloads, 0, 'no read during a save: it would never answer');
 c.settingsSaved(true);
@@ -123,6 +137,10 @@ same(answer('app', [app('a', [agent('t1', 'blocked', 300), agent('t2', 'done', 2
 same(answer('app', [app('a', [agent('t1', 'done', 400), agent('t2', 'done', 200)])]), ['Herdr: t1 is done']);
 same(answer('app', [app('a', [], { host: 'razer' }), app('x', [agent('razer/t1', 'blocked', 1)], { host: 'razer' })]), []);
 same(list(ses('s', [agent('p1', 'blocked', 1)])), [], 'each source starts by itself');
+start();
+answer('app', [app('a', [agent('t1', 'idle', 1)], { hiddenAgents: 1 }), app('b', [agent('t2', 'idle', 1)])]);
+same(answer('app', [app('a', [agent('t1', 'idle', 1)]), app('b', [agent('t2', 'idle', 1), agent('t9', 'blocked', 1)])]), [], 'from the hidden rows of another space');
+same(answer('app', [app('a', [agent('t1', 'idle', 1)]), app('b', [agent('t3', 'blocked', 1)])]), ['Herdr: t3 needs you'], 'new when nothing was hidden');
 console.log('PASS: the desktop app, and other machines');
 
 start('blocked');

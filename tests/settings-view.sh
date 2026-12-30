@@ -62,6 +62,7 @@ run() { # <case> <theme: dark|light> <text size>
   case $1 in
     broken) printf '{"notify": "blocked",}' > "$config/herdr-settings.json" ;;
     readonly) echo '{"notify":"blocked"}' > "$config/herdr-settings.json"; chmod 444 "$config/herdr-settings.json"; chmod 555 "$config" ;;
+    unreadable) echo '{"notify":"blocked","x":1}' > "$config/herdr-settings.json"; chmod 200 "$config/herdr-settings.json" ;;
     link) echo '{"notify":"blocked"}' > "$dir/store/s.json"; chmod 444 "$dir/store/s.json"; chmod 555 "$dir/store"
       ln -s "$dir/store/s.json" "$config/herdr-settings.json" ;;
     kept) echo '{"other":{"keep":[1]},"notify":"blocked","refresh":"often"}' > "$config/herdr-settings.json" ;;
@@ -75,6 +76,7 @@ run() { # <case> <theme: dark|light> <text size>
   case $1 in
     broken) [[ $(< "$config/herdr-settings.json") == '{"notify": "blocked",}' ]] ;;
     readonly) [[ $(< "$config/herdr-settings.json") == '{"notify":"blocked"}' ]] ;;
+    unreadable) chmod 600 "$config/herdr-settings.json"; [[ $(< "$config/herdr-settings.json") == '{"notify":"blocked","x":1}' ]] ;;
     link) [[ -L $config/herdr-settings.json && $(< "$dir/store/s.json") == '{"notify":"blocked"}' ]] ;;
     kept) jq -e '. == {other: {keep: [1]}, notify: "all", refresh: "often"}' "$config/herdr-settings.json" >/dev/null ;;
   esac || { echo "FAIL: case $1 left the wrong file"; return 1; }
@@ -83,7 +85,7 @@ run() { # <case> <theme: dark|light> <text size>
 shots=${1-}
 [[ -z $shots ]] || { mkdir -p "$shots"; shots=$(cd "$shots" && pwd); }
 pids=()
-for c in first kept broken readonly link alerts motion; do run "$c" dark 1.0 & pids+=($!); done
+for c in first kept broken unreadable readonly link alerts motion; do run "$c" dark 1.0 & pids+=($!); done
 for size in 0.8 1.6; do run look light "$size" & pids+=($!); done
 failed=0
 for p in "${pids[@]}"; do wait "$p" || failed=1; done

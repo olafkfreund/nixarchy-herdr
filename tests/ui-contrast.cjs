@@ -7,7 +7,7 @@
 // Color.menu.background and popups.background are derived from it).
 const fs = require("fs"), path = require("path")
 const root = path.join(__dirname, "..")
-const files = ["Card.qml", "Menu.qml", "Panel.qml", "HerdrModel.qml", "HostView.qml"]
+const files = ["Card.qml", "Menu.qml", "Panel.qml", "HerdrModel.qml", "HostView.qml", "SettingsView.qml"]
 // Raised from the first U3 table (.83 .77 .71 .67 .62 .59 .56 .53 .48 .45) so
 // the light theme passes; strictly descending, so dimmer stays dimmer.
 const table = [0.97, 0.94, 0.91, 0.88, 0.85, 0.82, 0.80, 0.78, 0.68, 0.62]

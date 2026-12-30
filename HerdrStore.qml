@@ -459,6 +459,8 @@ Singleton {
   // `cut`: the answer left sessions out.
   function alertChanges(source, sessionList, cut) {
     var before = alertKept[source], agents = {}, full = {}, out = []
+    // An unseen app terminal can come from the hidden rows of any space.
+    var allFull = before !== null && Object.keys(before.full).every(function (k) { return before.full[k] })
     for (var i = 0; i < sessionList.length; i++) {
       var session = sessionList[i]
       if (session.host) continue
@@ -472,7 +474,7 @@ Singleton {
         agents[id] = { status: status, seq: seq, where: where }
         if (before === null) continue
         var was = before.agents[id]
-        if (was ? was.status !== status && was.seq !== seq : before.full[where] === true)
+        if (was ? was.status !== status && was.seq !== seq : before.full[where] === true && (source !== "app" || allFull))
           out.push({ status: status, title: list[j].title, session: session })
       }
     }
@@ -825,8 +827,10 @@ Singleton {
       : bad.length > 0 ? "herdr-settings.json: unknown value for " + bad.join(", ") : "" }
   }
 
-  function applySettings(text) {
+  // `unreadable`: there is a file, so it must not be written over.
+  function applySettings(text, unreadable) {
     var parsed = parseSettings(text)
+    if (unreadable) { parsed.data = null; parsed.error = "could not read herdr-settings.json" }
     settingsData = parsed.data
     settingsError = parsed.error
     settings = parsed.values
@@ -839,10 +843,10 @@ Singleton {
     settingsReading = true
     settingsFile.reload()
   }
-  function settingsLoaded(text) {
+  function settingsLoaded(text, unreadable) {
     settingsReading = false
     settingsMissing = text === null
-    applySettings(text)
+    applySettings(text, unreadable === true)
     // Not from here: the FileView ignores a reload() made in its own handler.
     if (settingsReadAgain) { settingsReadAgain = false; Qt.callLater(settingsReload) }
   }
@@ -851,11 +855,17 @@ Singleton {
   function changeSetting(key, value) {
     if (settingsPending !== null || !Array.isArray(settingChoices[key]) || settingChoices[key].indexOf(value) < 0) return false
     settingsSaveError = ""
-    if (settingsData === null) {
-      settingsSaveError = "herdr-settings.json is not a JSON object; repair or delete it"
+    // What is held now may be older than the file.
+    if (settingsReading) {
+      settingsSaveError = "still reading herdr-settings.json; press again"
       return false
     }
-    var next = Object.assign({}, settingsData)
+    if (settingsData === null) {
+      settingsSaveError = settingsError + "; repair or delete it"
+      return false
+    }
+    // A copy that keeps every key, also "__proto__".
+    var next = JSON.parse(JSON.stringify(settingsData))
     next[key] = value
     settingsPending = JSON.stringify(next, null, 2) + "\n"
     settingsFile.setText(settingsPending)
@@ -876,7 +886,7 @@ Singleton {
     watchChanges: true
     printErrors: false
     onLoaded: root.settingsLoaded(text())
-    onLoadFailed: root.settingsLoaded(null)
+    onLoadFailed: function (error) { root.settingsLoaded(null, error !== FileViewError.FileNotFound) }
     onFileChanged: root.settingsReload()
     onSaved: root.settingsSaved(true)
     onSaveFailed: root.settingsSaved(false)
