@@ -8,7 +8,8 @@ rules an agent needs.
 
 A plugin (`nixarchy.herdr`) for the Omarchy shell, which runs on Quickshell. It lists
 [herdr](https://herdr.dev) sessions and the coding agents in them, on this machine and on
-others over ssh, in a menu (`SUPER + SHIFT + H`) and a bar widget. It is not a daemon: no
+others over ssh, in a menu (`SUPER + ALT + H` on nixarchy, `SUPER + SHIFT + H` from the
+install steps below) and a bar widget. It is not a daemon: no
 service, port or database. The shell runs `bin/herdr-sessions` and draws its JSON.
 
 ## Rules when acting for a user
@@ -163,6 +164,9 @@ for f in tests/*.sh; do [ "$f" = tests/herdr-sessions.sh ] || bash "$f" || break
 
 The last line needs Quickshell and an installed Omarchy shell, so run it before you open a
 pull request that touches QML.
+
+**Pictures.** After a change to how the menu looks, run `docs/capture.sh` and look at what
+it wrote to `assets/` and `preview.png`. It uses invented data and touches no session or host.
 
 **Traps**
 
