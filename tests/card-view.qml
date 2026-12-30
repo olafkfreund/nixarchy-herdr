@@ -451,6 +451,7 @@ ShellRoot {
         add(function () { input.keyClick("v") }, settled, function () { return same(reads(), 2, "v reads again") && same(sees(40), true, "and shows the end") })
         // Esc: the peek, then the filter, then the surface.
         add(function () { input.keyClick("/"); typed("a2") }, settled, function () { return same(screen() !== null, true, "the peek stays while its agent does") })
+        add(function () { input.keyClick(Qt.Key_PageUp) }, settled, function () { return same(sees(40), false, "PageUp scrolls it while the filter has the keys") && same(field().text, "a2", "and types nothing") })
         add(function () { typed("v") }, settled, function () { return same(field().text, "a2v", "v is text in the filter line") && same(reads(), 2, "and reads nothing") })
         add(function () { input.keyClick(Qt.Key_Backspace); model.cursorToAgent(0, 0) }, settled, function () { return same(field().text, "a2", "back to one session") })
         add(function () { input.keyClick(Qt.Key_Return); input.keyClick("v") }, function () { return screen() !== null }, function () { return same(reads(), 3, "read under a filter") })

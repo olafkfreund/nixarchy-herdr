@@ -1105,10 +1105,15 @@ cmd_explain() {
 # The end of an agent's screen, for a look without going there. Only reads: a
 # finished agent stays "done", which focusing it would end.
 PEEK_LINES=40
+# A wide screen and 40 lines are under 100 KB; cleaning megabytes takes seconds.
+PEEK_BYTE_CAP=262144
 # shellcheck disable=SC2016 # jq variables, not shell ones
 PEEK_JQ=$TEXT_JQ'
-  clean | split("\n") | map(sub(" +$"; "")) | join("\n") | sub("\n+$"; "")
-  | split("\n") | .[-$lines:] | join("\n")
+  # Up to the last item that is not $blank. A regex for this tries again from
+  # every blank, which takes minutes on a long run of them.
+  def upto($blank): . as $all | .[:(first(range(length - 1; -1; -1) | select($all[.] != $blank)) // -1) + 1];
+  clean | split("\n") | map(explode | upto(32) | implode) | upto("")
+  | .[-$lines:] | join("\n")
   | {ok: true, output: (if length > 8000 then "…" + .[-7999:] else . end)}'
 
 peek_answer() { # <file with the screen>
@@ -1126,8 +1131,8 @@ cmd_peek() {
   run_dir_init || die "could not make a temporary directory"
   local -a cmd=(herdr)
   [[ $name == default ]] || cmd+=(--session "$name")
-  herdr_capture peek "$SNAPSHOT_BYTE_CAP" "${cmd[@]}" agent read "$pane" --source recent --lines "$PEEK_LINES"
-  (( $(wc -c < "$RUN_DIR/peek.out") > SNAPSHOT_BYTE_CAP )) && die "unexpected output from herdr"
+  herdr_capture peek "$PEEK_BYTE_CAP" "${cmd[@]}" agent read "$pane" --source recent --lines "$PEEK_LINES"
+  (( $(wc -c < "$RUN_DIR/peek.out") > PEEK_BYTE_CAP )) && die "unexpected output from herdr"
   if (( CAPTURE_RC != 0 )); then
     message=$(jq -r "$TEXT_JQ"'(.error.message? // "") | str | clean | cut(200)' "$RUN_DIR/peek.err" 2>/dev/null) || message=
     die "${message:-could not read that agent}"
@@ -1625,6 +1630,7 @@ cmd_app_peek() {
   local addr=${1-}
   valid_hc_address "$addr" || die "not an hc address"
   hc_call read 4 read --lines "$PEEK_LINES" "$addr"
+  (( $(wc -c < "$RUN_DIR/hc-out") > PEEK_BYTE_CAP )) && die "hc answered with too much to read safely"
   peek_answer "$RUN_DIR/hc-out"
 }
 

@@ -81,7 +81,8 @@ case "$1 ${2-}" in
   "agent read")
     sleep "${FAKE_READ_SLEEP:-0}" >/dev/null 2>&1
     if [[ -n ${FAKE_READ_RC-} ]]; then printf '%s' "${FAKE_READ_ERR-}" >&2; exit "$FAKE_READ_RC"; fi
-    if [[ -n ${FAKE_SCREEN_BYTES-} ]]; then
+    if [[ -n ${FAKE_SCREEN_FILE-} ]]; then cat "$FAKE_SCREEN_FILE"
+    elif [[ -n ${FAKE_SCREEN_BYTES-} ]]; then
       head -c "$FAKE_SCREEN_BYTES" /dev/zero | tr '\0' x
       printf '%s' "${FAKE_SCREEN_SUFFIX-}"
     else
@@ -1826,7 +1827,11 @@ reset
 out=$(FAKE_SSH_RUN=1 "$script" --host h1 peek s1 w1:p1)
 check "112 remote" jq -e '.output == "screen"' <<<"$out"
 check "112 remote went through ssh" grep -qxF h1 "$FAKE_LOG"
-check "112 remote: one herdr command" test "$(grep -cxF read "$FAKE_LOG")" = 1
+# The fake ssh logs its own arguments first; the command on the host is one of
+# them, and what herdr then got there comes after it.
+check "112 remote: the command sent" grep -qx 'herdr --session s1 agent read w1:p1 --source recent --lines 40 *' "$FAKE_LOG"
+check "112 remote: one read and nothing else" diff \
+  <(printf '%s\n' --session s1 agent read w1:p1 --source recent --lines 40) <(sed '1,/^ssh-pid/d' "$FAKE_LOG")
 for addr in t1 razer/t2; do
   reset
   out=$("$script" app-peek "$addr")
@@ -1846,16 +1851,26 @@ out=$(FAKE_SCREEN=$'\e[31mred\e[0m\a ok\r\nnext <b>\u009b x' "$script" peek s1 w
 check "112 control characters dropped, the rest as it was" jq -e '.output == "[31mred[0m ok\nnext <b> x"' <<<"$out"
 out=$(FAKE_SCREEN_BYTES=9000 FAKE_SCREEN_SUFFIX=end "$script" peek s1 w1:p1)
 check "112 a long screen keeps its end" jq -e '(.output | length) == 8000 and (.output | startswith("…") and endswith("xend"))' <<<"$out"
+# Neither spaces in the middle nor blank lines before the end may cost much time.
+for fill in ' ' '\n'; do
+  { printf a; head -c 260000 /dev/zero | tr '\0' "$fill"; printf 'x\n'; } > "$tmp/slow-screen"
+  began=$EPOCHREALTIME
+  out=$(FAKE_SCREEN_FILE="$tmp/slow-screen" timeout 20 "$script" peek s1 w1:p1) || out=
+  check "112 260 KB of [$fill] still answers" jq -e '.ok and (.output | endswith("x"))' <<<"$out"
+  check "112 260 KB of [$fill] is quick" awk -v a="$began" -v b="$EPOCHREALTIME" 'BEGIN { exit !(b - a < 4) }'
+done
 for screen in '' $'  \n\n  '; do
   out=$(FAKE_SCREEN=$screen "$script" peek s1 w1:p1)
   check "112 empty screen" jq -e '. == {ok: true, output: ""}' <<<"$out"
 done
 
 reset
-out=$(FAKE_SCREEN_BYTES=2200000 "$script" peek s1 w1:p1)
+out=$(FAKE_SCREEN_BYTES=262145 "$script" peek s1 w1:p1)
 check "112 too much is an error, not a shortened text" error_is "unexpected output from herdr"
-out=$(FAKE_HC_OUT_BYTES=2200000 "$script" app-peek t1)
+out=$(FAKE_HC_OUT_BYTES=262145 "$script" app-peek t1)
 check "112 app: too much is an error" error_is "hc answered with too much to read safely"
+out=$(FAKE_HC_OUT_BYTES=2200000 "$script" app-peek t1)
+check "112 app: megabytes are an error too" error_is "hc answered with too much to read safely"
 out=$(FAKE_READ_RC=1 FAKE_READ_ERR='{"error":{"code":"agent_not_found","message":"agent target w1:p9 not found"}}' "$script" peek s1 w1:p9)
 check "112 herdr's own error" error_is "agent target w1:p9 not found"
 out=$(FAKE_READ_RC=3 FAKE_READ_ERR=SECRET-STDERR "$script" peek s1 w1:p1)

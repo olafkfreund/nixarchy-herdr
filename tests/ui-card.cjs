@@ -149,6 +149,8 @@ assert.ok(source.indexOf('id: staleBox') < source.indexOf('id: configBox') &&
   assert.match(readme, /`PageUp`, `PageDown` and the mouse wheel scroll/);
   assert.match(readme, /^\| `Esc` \| Close the output shown by `v`/m);
   assert.match(sheet, /^v +→ Last 40 lines/m);
+  for (const [what, text] of [['README', readme.slice(readme.indexOf('### Filtering'))], ['sheet', sheet.slice(sheet.indexOf('Filter line'))]])
+    assert.match(text, /^(\| `Esc` \| |ESCAPE +→ )Close the output shown by `?v`?, or clear the filter/m, `${what}: Esc in the filter line`);
   assert.match(sheet, /^PAGE UP {2}\/ {2}PAGE DOWN +→/m);
 }
 console.log('ui-card ok');

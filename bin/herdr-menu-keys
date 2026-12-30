@@ -38,7 +38,7 @@ r                          → Refresh
 ESCAPE                     → Close the output, clear the filter, or close
 ── Filter line (after /) ─────────
 RETURN                     → Back to the list, filter kept
-ESCAPE                     → Clear the filter
+ESCAPE                     → Close the output shown by v, or clear the filter
 ── Menu only ─────────────────────
 n                          → New session on the host under the cursor
 a                          → Prompt the agent under the cursor

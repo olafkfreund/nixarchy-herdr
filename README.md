@@ -129,7 +129,7 @@ project, workspace, tab, title or status: `razer billing`, `needs you`, `stopped
 | `↑` / `↓`, `Tab` / `Shift+Tab` | Move in the list while you type |
 | `Enter` | Back to the list with the filter on, so every other key works on what is left |
 | `/` | Back to the line |
-| `Esc` | Clear the filter |
+| `Esc` | Close the output shown by `v`, or clear the filter |
 
 The line says how many rows are left and how many agents that need you are hidden.
 On a small card that is short: `2/9 ▲1`. When a refresh takes the selected row out of

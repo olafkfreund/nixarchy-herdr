@@ -222,13 +222,13 @@ PanelKeyCatcher {
 
   // The key catcher does not pass these on.
   Shortcut {
-    enabled: card.activeFocus && card.panel.explainPeek && !card.panel.confirmOpen
+    enabled: card.hasKeys && card.panel.explainPeek && !card.panel.confirmOpen
     context: Qt.WindowShortcut
     sequences: ["PgUp"]
     onActivated: card.pagePeek(1)
   }
   Shortcut {
-    enabled: card.activeFocus && card.panel.explainPeek && !card.panel.confirmOpen
+    enabled: card.hasKeys && card.panel.explainPeek && !card.panel.confirmOpen
     context: Qt.WindowShortcut
     sequences: ["PgDown"]
     onActivated: card.pagePeek(-1)
