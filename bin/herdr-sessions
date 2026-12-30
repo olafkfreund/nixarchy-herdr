@@ -704,15 +704,16 @@ cmd_list() {
     # part of the directory it was opened in otherwise - the same two, in the
     # same order, that a running snapshot resolves to its label.
     # Read through a ceiling rather than handed to jq whole: this file is on
-    # disk and nothing here decided how big it is.
-    over_byte_cap "$(head -c "$((SESSION_FILE_CAP + 1))" -- "$dir/session.json" 2>/dev/null || true)" \
-      "$SESSION_FILE_CAP" && continue
+    # disk and nothing here decided how big it is. A copy, so what is measured
+    # is what jq reads.
+    head -c "$((SESSION_FILE_CAP + 1))" -- "$dir/session.json" > "$RUN_DIR/session-file" 2>/dev/null || continue
+    (( $(stat -c %s -- "$RUN_DIR/session-file") <= SESSION_FILE_CAP )) || continue
     labels=$(jq -c --arg home "$HOME" '[.workspaces[]?
                      | (.custom_name
                         // (if (.identity_cwd // "") == $home then "~"
                             else (.identity_cwd // "" | split("/") | last) end))
                      | select(. != null and . != "")]
-                    | unique' -- "$dir/session.json" 2>/dev/null) || continue
+                    | unique' -- "$RUN_DIR/session-file" 2>/dev/null) || continue
     [[ -n $labels ]] || continue
     saved+="${saved:+,}\"$name\":$labels"
   done < <(printf '%s' "$sessions_json" |

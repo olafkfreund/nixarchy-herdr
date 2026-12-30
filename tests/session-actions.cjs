@@ -30,7 +30,7 @@ const context = { root: { script: 'herdr-sessions' }, ownerToken: token, dismiss
                   sessions: [], hostState: { razer: 'ok', p620: 'ok' }, actionError: '',
                   settleTimer: { restart() {} }, actionFinished() {},
                   confirmAgent: null, appSessions: [], appHostSessions: [], appMachines: [], appStale: false,
-                  appErrors: [], appErrorCount: 0,
+                  appErrors: [], appErrorCount: 0, hostError: {}, hostsFileError: '', hostsMissing: false,
                   hcAvailable: true, blockedCount: 0, doneCount: 0, workingCount: 0,
                   blinkTimer: { restart() {}, stop() {} }, textMissing: false,
                   explainKey: '', explainText: '', explainPending: false, explainGen: 0, explainRun: null,
@@ -95,7 +95,8 @@ for (const name of ['validName', 'validPane', 'run', 'openSession', 'focusAgent'
                     'appLaunch', 'confirmMessage', 'subtitleFor', 'agentNote', 'agentColor',
                     'activateCursor', 'errorLine', 'badgeColor', 'nextBackoff', 'appConfigLine',
                     'settle', 'notify', 'requestExplain', 'explainStore', 'explainStartFailed',
-                    'endExplainRun', 'applyExplain', 'hideExplain', 'syncExplain']) {
+                    'endExplainRun', 'applyExplain', 'hideExplain', 'syncExplain',
+                    'parseHosts', 'hostsLoaded', 'hostsReload', 'hostProblems', 'hostReason']) {
   const match = fnSource(name);
   assert.ok(match, `Missing function: ${name}`);
   vm.runInContext(match[0], context);
@@ -500,6 +501,74 @@ console.log('PASS: old poll generations are ignored and restartPending restarts'
   assert.equal(JSON.stringify(Object.keys(context.hostState)), '["a"]');
 }
 console.log('PASS: applyHosts prunes what left');
+
+// #42: why a host failed, from the poll's completion to the error line.
+{
+  fresh();
+  context.applyHostPayload = real.applyHostPayload;
+  Object.assign(context, { remote: true, opened: true, hostNames: ['a', 'b'], hostState: {}, hostError: {},
+                           hostSessions: {}, hostsFileError: '', actionError: '', errorText: '', appError: '',
+                           reachable: true, hiddenSessions: 0, pollGen: 3 });
+  const poll = (host, out, code = 0, gen = 3) => finish({ kind: 'host', gen, modelData: host }, out, code);
+  poll('a', '{"ok":false,"error":"a: ssh login refused","sessions":[]}');
+  poll('b', '{"ok":false,"error":"b timed out","sessions":[]}');
+  assert.equal(context.hostState.a, 'down');
+  assert.equal(context.errorLine(), 'a: ssh login refused; b timed out', 'two failed hosts are both named');
+  poll('a', '{"ok":true,"sessions":[{"name":"s","running":true,"agentList":[]}]}');
+  assert.equal(context.hostState.a, 'ok');
+  assert.equal(context.errorLine(), 'b timed out', 'a good answer clears the reason');
+  poll('b', '{"ok":true,"missing":true,"sessions":[]}');
+  assert.equal(context.hostState.b, 'empty', 'no herdr is an answer');
+  assert.equal(context.errorLine(), 'b: herdr is not installed');
+  poll('b', '{"ok":true,"sessions":[]}');
+  assert.equal(context.errorLine(), '');
+  poll('b', '{"ok":false,"error":"b timed out"}', 0, 2);
+  assert.equal(context.errorLine(), '', 'an older poll says nothing');
+  poll('b', '{"ok":true,"sessions":[]}', 1);
+  assert.equal(context.hostState.b, 'down', 'a non-zero exit is a failure');
+  assert.equal(context.errorLine(), 'b: herdr-sessions exited with code 1');
+  poll('b', '{"ok":false,"error":"b: name not found"}', 1);
+  assert.equal(context.errorLine(), 'b: name not found', 'its own reason is kept');
+  poll('b', 'garbage');
+  assert.equal(context.errorLine(), 'unexpected output from b');
+  poll('b', '{"ok":true,"sessions":{}}');
+  assert.equal(context.hostState.b, 'down', 'sessions must be a list');
+  context.applyHosts(['a']);
+  assert.equal(context.errorLine(), '', 'a removed host takes its reason along');
+  context.opened = false;
+  poll('a', '{"ok":false,"error":"a timed out"}');
+  assert.equal(context.errorLine(), '', 'a closed menu takes no reasons');
+}
+console.log('PASS: a failed host says why, and stops saying it');
+
+// #42: the hosts file, through what the FileView calls.
+{
+  fresh();
+  let reloads = 0;
+  context.hostsFile = { reload() { reloads++; } };
+  Object.assign(context, { remote: true, opened: true, hostNames: [], hostError: {}, hostState: {}, hostSessions: {},
+                           hostsMissing: false, hostsReading: true, hostsReadAgain: false, actionError: '',
+                           errorText: '', appError: '', reachable: true, hiddenSessions: 0 });
+  context.hostsLoaded('{"hosts":["good","bad host","-x"]}');
+  assert.deepEqual(Array.from(context.hostNames), ['good'], 'the good host still works');
+  assert.equal(context.errorLine(), 'herdr.json: 2 host names not accepted');
+  context.hostsLoaded('{"hosts":["good"]}');
+  assert.equal(context.errorLine(), '', 'a corrected file clears the message');
+  context.hostsLoaded(null);
+  assert.equal(context.hostsMissing, true);
+  assert.equal(context.hostNames.length, 0);
+  assert.equal(context.errorLine(), '', 'no file is not a mistake');
+  context.hostsReload();
+  context.hostsReload();
+  assert.equal(reloads, 1, 'one read at a time');
+  context.hostsLoaded(null);
+  assert.equal(reloads, 2, 'a change during a failed read is read again');
+  context.hostsLoaded('{"hosts":["late"]}');
+  assert.equal(reloads, 2);
+  assert.equal(context.hostsMissing, false);
+  assert.deepEqual(Array.from(context.hostNames), ['late']);
+}
+console.log('PASS: herdr.json mistakes are named, and a late file is read');
 
 {
   fresh();
@@ -958,6 +1027,17 @@ console.log('PASS: a done-only list polls every 20 s');
   set({ hiddenSessions: 2, appError: 'app' }); assert.equal(context.errorLine(), 'app');
   set({ hiddenSessions: 2, appError: 'app', errorText: 'list' }); assert.equal(context.errorLine(), 'list');
   set({ appError: 'app', errorText: 'list', actionError: 'act' }); assert.equal(context.errorLine(), 'act');
+  // Hosts come after everything about this machine, and only where they show.
+  const remoteBefore = context.remote;
+  context.remote = true; context.hostNames = ['a', 'b', 'c'];
+  context.hostError = { b: 'b: ssh login refused', c: 'c timed out' }; context.hostsFileError = '';
+  set({}); assert.equal(context.errorLine(), 'b: ssh login refused; c timed out');
+  context.hostsFileError = 'herdr.json: 1 host name not accepted';
+  set({}); assert.equal(context.errorLine(), 'herdr.json: 1 host name not accepted; b: ssh login refused; c timed out');
+  set({ appError: 'app' }); assert.equal(context.errorLine(), 'app');
+  context.remote = false;
+  set({}); assert.equal(context.errorLine(), '', 'the bar says nothing about hosts');
+  context.remote = remoteBefore; context.hostNames = []; context.hostError = {}; context.hostsFileError = '';
   const card = fs.readFileSync(`${__dirname}/../Card.qml`, 'utf8');
   assert.match(card, /visible: row\.modelData\.running && row\.modelData\.kind !== "app"\s+iconText: panel\.iconKill/);
   assert.match(card, /!row\.modelData\.isDefault\s+&& row\.modelData\.kind !== "app"\s+iconText: panel\.iconTrash/);
@@ -975,7 +1055,9 @@ console.log('PASS: the error line order, no destroy button on app rows, the i ke
     appSessions: [], appHostSessions: [], appMachines: [], appErrors: [], appErrorCount: 0,
     appBackoffMs: 2000, appBackoffCur: 0, appListRetries: 0,
     localSessions: [], hostNames: ['razer'], hostSessions: {}, hostState: {}, reachable: true, errorText: '',
-    hiddenSessions: 0, attentionKey: '', blinkExpired: false, wantingBefore: {}, attentionPrimed: false };
+    hiddenSessions: 0, attentionKey: '', blinkExpired: false, wantingBefore: {}, attentionPrimed: false,
+    hostError: {}, hostsMissing: false, hostReloads: 0 };
+  store.hostsReload = () => { store.hostReloads++; };
   const timer = () => ({ running: false, starts: 0, start() { this.running = true; this.starts++; },
     restart() { this.running = true; this.starts++; }, stop() { this.running = false; } });
   const proc = (kind) => {
@@ -997,7 +1079,7 @@ console.log('PASS: the error line order, no destroy button on app rows, the i ke
   for (const name of ['consumerCount', 'setConsumer', 'attach', 'setOpened', 'remoteClosed', 'detach', 'stop',
                       'notify', 'refresh', 'storeResult', 'startFailed', 'finishRun', 'complete', 'applyAppList',
                       'appRunList', 'appStart', 'appSubDown', 'appSubExited', 'nextBackoff', 'pollInterval', 'appLine',
-                      'updateAttention', 'agentWants', 'agentKey', 'sessionKey', 'applyHostPayload', 'applyPayload']) {
+                      'updateAttention', 'agentWants', 'agentKey', 'sessionKey', 'applyHostPayload', 'hostReason', 'applyPayload']) {
     const m = collectorSource.match(new RegExp('  function ' + name + '\\([^)]*\\) \\{\\n[^]*?\\n  \\}'));
     assert.ok(m, `Missing store function: ${name}`);
     vm.runInContext(m[0], store);
@@ -1045,7 +1127,15 @@ console.log('PASS: the error line order, no destroy button on app rows, the i ke
   store.attach('menu', true, false);
   assert.equal(host.starts, 0, 'a closed remote surface asks no host');
   store.hostState = { razer: 'ok' };
+  store.hostError = { razer: 'razer timed out' };
+  assert.equal(store.hostReloads, 0);
+  store.hostsMissing = true;
+  store.refresh();
+  assert.equal(store.hostReloads, 0, 'a bar never looks for the hosts file');
   store.setOpened('menu', true);
+  assert.equal(JSON.stringify(store.hostError), '{}', 'a remote opening forgets the old reasons');
+  assert.equal(store.hostReloads, 1, 'an open menu looks for a missing hosts file');
+  store.hostsMissing = false;
   assert.equal(JSON.stringify(store.hostState), JSON.stringify({}), 'a remote opening resets the host states');
   assert.equal(host.starts, 1, 'and starts the host polls');
   assert.equal(JSON.stringify(store.appListProc.command), JSON.stringify(['/s', 'app-list', '--remote']));

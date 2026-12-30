@@ -164,6 +164,10 @@ const vm = require('node:vm');
   m.submitNew();
   assert.deepEqual(m.herd.started.map((x) => Array.from(x)), [['app', 'razer', 'proj', '/home/x']]);
   assert.equal(m.root.newKind, 'app');
+  reset(); Object.assign(m.herd, { sessionAt: () => appRow });
+  m.beginInput('new'); m.newField.text = '  proj   /home/x/two  spaces '; m.submitNew();
+  assert.deepEqual(Array.from(m.herd.started.at(-1)), ['app', 'razer', 'proj', '/home/x/two  spaces'],
+    'a folder keeps its double spaces');
   Object.assign(m.herd, { sessionAt: () => ({ name: 's', host: '' }), hostAtCursor: () => '' });
   reset(); m.beginInput('new'); m.newField.text = 'plain'; m.submitNew();
   assert.deepEqual(Array.from(m.herd.started), ['plain'], 'a classic row still makes a session');

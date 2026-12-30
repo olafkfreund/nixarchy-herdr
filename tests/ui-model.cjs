@@ -121,8 +121,30 @@ const before = writes.length;
 ctx.applyTextScale('1.4\n'); assert.equal(ctx.textScale, 1.4);
 assert.equal(writes.length, before, 'a load never writes');
 assert.match(source, /onLoaded: root\.textFileLoaded\(text\(\)\)/);
-assert.match(source, /watchChanges: true[^]*?onFileChanged: reload\(\)/);
+assert.match(source, /watchChanges: true[^]*?onFileChanged: root\.textFileChanged\(\)/);
 console.log('PASS: text steps clamp, never drift, ignore garbage and do not write on load');
+
+// herdr.json (#42)
+fn('parseHosts'); fn('agentBusy');
+for (const [text, hosts, error] of [
+  ['', [], ''], ['  \n', [], ''], ['{}', [], ''], ['{"hosts":[]}', [], ''],
+  ['{"hosts":["a","b.c","a"]}', ['a', 'b.c'], ''],
+  ['{"hosts":"lab"}', [], 'herdr.json: hosts must be a list'],
+  ['{"hosts":{"0":"a"}}', [], 'herdr.json: hosts must be a list'],
+  ['{"hosts":null}', [], 'herdr.json: hosts must be a list'],
+  ['["a"]', [], 'herdr.json: hosts must be a list'], ['null', [], 'herdr.json: hosts must be a list'],
+  ['{"hosts":["a"', [], 'herdr.json is not valid JSON'],
+  ['{"hosts":["a","-oProxyCommand=x"]}', ['a'], 'herdr.json: 1 host name not accepted'],
+  ['{"hosts":[1,["b"],"ok"]}', ['ok'], 'herdr.json: 2 host names not accepted'],
+]) {
+  const got = ctx.parseHosts(text);
+  assert.equal(JSON.stringify(got), JSON.stringify({ hosts, error }), text);
+}
+console.log('PASS: herdr.json mistakes are named and good hosts kept');
+for (const [status, busy] of [['working', true], ['blocked', true], ['unknown', true], ['error', true],
+                              ['idle', false], ['done', false]])
+  assert.equal(ctx.agentBusy(status), busy, status);
+console.log('PASS: an agent in error is asked about before a prompt');
 
 // Blink episodes
 const sessions = (...rows) => rows.map(([name, pane, status, seq]) =>

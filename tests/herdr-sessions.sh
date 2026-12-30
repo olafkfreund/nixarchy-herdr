@@ -12,7 +12,7 @@ set -u
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 script="$here/../bin/herdr-sessions"
 
-tmp=$(mktemp -d)
+tmp=$(mktemp -d) || exit 1
 # Background processes the cases start, so none outlives the run.
 bg=()
 stop_bg() {
@@ -1663,5 +1663,16 @@ began=$SECONDS
 out=$(FAKE_SSH_OUT='{"ok":true,"sessions":[]}' FAKE_SSH_HOLD=5 "$script" --host h1 list)
 check "106 a held stderr does not delay the answer" test $((SECONDS - began)) -lt 4
 check "106 a held stderr: the answer is good" jq -e '.ok' <<<"$out"
+
+# Case 107: a stopped session's file is measured whole, and jq reads the same copy.
+reset
+mkdir -p "$tmp/old"
+printf '{"workspaces":[{"custom_name":"proj"}]}' > "$tmp/old/session.json"
+export FAKE_SESSIONS="[{\"name\":\"old\",\"running\":false,\"session_dir\":\"$tmp/old\"}]"
+out=$("$script" list)
+check "107 a stopped session names its projects" jq -e '.sessions[0].name == "old" and .sessions[0].projects == ["proj"]' <<<"$out"
+head -c 1100000 /dev/zero | tr '\0' '\n' >> "$tmp/old/session.json"
+out=$("$script" list)
+check "107 an oversized file: still listed, no projects" jq -e '.sessions[0].name == "old" and .sessions[0].projects == []' <<<"$out"
 
 exit "$failed"

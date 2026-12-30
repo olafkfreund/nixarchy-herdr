@@ -243,7 +243,12 @@ Revert the merge commit. No stored data or file format changes.
 
 ## Deviations
 
-None yet.
+- Step 3: the late-file run is its own file, `tests/late-hosts.qml`, started by
+  `tests/shared-store.sh`.
+- Step 3: `tests/ui-model.cjs:124` was meant to check that the text-size file is
+  watched, but matched the hosts file's line. It now names the right handler.
+- Evidence for the script suite comes from running it in independent parts at
+  the same time. The case names were compared with a full serial run.
 
 ## Evidence
 
@@ -251,9 +256,20 @@ None yet.
 - 1: `bash tests/herdr-sessions.sh` → 314 ok, 0 FAIL
 - 2 red: `bash tests/herdr-sessions.sh` → 10 cases of 106 and case 5 FAIL before the fix
 - 2: `bash tests/herdr-sessions.sh` → 314 ok, 0 FAIL
+- 3 red: `node tests/session-actions.cjs` → "Missing function: hostsLoaded"; `node tests/ui-card.cjs` → "the error line wraps to three lines"
+- 3: `node tests/session-actions.cjs`, `node tests/ui-model.cjs`, `node tests/ui-card.cjs` → exit 0
+- 3: `bash tests/shared-store.sh` → exit 0, with the three late-hosts PASS lines
+- 4 red: `node tests/ui-model.cjs` → "AssertionError: error"; `node tests/legacy-menu.cjs` → "a folder keeps its double spaces"; `bash tests/herdr-sessions.sh` → FAIL 107 an oversized file
+- 4: `bash tests/herdr-sessions.sh` → 316 ok, 0 FAIL; all eight `tests/*.cjs` and six QML harnesses exit 0
+- 5: `for f in bin/* tests/*.sh; do bash -n "$f" || exit 1; done` → exit 0
 - O1: `bash tests/herdr-sessions.sh` → every 104 case ok
 - O2: `bash tests/herdr-sessions.sh` → "105 remote list without local herdr" ok
 - O3: `bash tests/herdr-sessions.sh` → the five "104 no jq" cases ok
+
+- O4: `node tests/session-actions.cjs` → "a failed host says why, and stops saying it"
+- O5: `node tests/session-actions.cjs` → "herdr.json mistakes are named, and a late file is read"
+- O6: `bash tests/shared-store.sh` → "a late herdr.json is read, and its host asked, within two polls"
+- O7: `bash tests/herdr-sessions.sh`, `node tests/ui-model.cjs`, `node tests/legacy-menu.cjs` → pass
 
 ## Review triage
 

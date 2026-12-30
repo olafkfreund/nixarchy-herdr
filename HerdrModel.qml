@@ -138,6 +138,8 @@ Item {
   readonly property var hostNames: HerdrStore.hostNames
   readonly property var hostSessions: HerdrStore.hostSessions
   readonly property var hostState: HerdrStore.hostState
+  readonly property var hostError: HerdrStore.hostError
+  readonly property string hostsFileError: HerdrStore.hostsFileError
   readonly property bool reachable: HerdrStore.reachable
   readonly property string errorText: HerdrStore.errorText
   readonly property int hiddenSessions: HerdrStore.hiddenSessions
@@ -170,7 +172,7 @@ Item {
   function finishRun(proc, out, code) { return HerdrStore.finishRun(proc, out, code) }
   function complete(kind, out, code, proc) { return HerdrStore.complete(kind, out, code, proc) }
   function stateOfHost(host) { return HerdrStore.stateOfHost(host) }
-  function applyHostPayload(host, text) { return HerdrStore.applyHostPayload(host, text) }
+  function applyHostPayload(host, text, code) { return HerdrStore.applyHostPayload(host, text, code) }
   function agentWants(status) { return HerdrStore.agentWants(status) }
   function sessionKey(session) { return HerdrStore.sessionKey(session) }
   function agentKey(session, pane) { return HerdrStore.agentKey(session, pane) }
@@ -670,7 +672,7 @@ Item {
   // An agent in the middle of something, or one herdr cannot read. Typing into
   // it interleaves with its own output, so the menu asks before sending.
   function agentBusy(status) {
-    return status === "working" || status === "blocked" || status === "unknown"
+    return status === "working" || status === "blocked" || status === "unknown" || status === "error"
   }
 
   // Create on the host the cursor is on, so `n` while reading razer's
@@ -845,12 +847,23 @@ Item {
   // tooltip is where that gets spelled out, and where a herd that wants
   // something says so before the panel is even open.
   // One line under the title, most specific first: what you just pressed, then
-  // the list failing, then the desktop app failing, then what was left out.
+  // the list failing, then the desktop app failing, then the hosts, then what
+  // was left out.
+  function hostProblems() {
+    if (!remote) return ""
+    var parts = hostsFileError !== "" ? [hostsFileError] : []
+    for (var i = 0; i < hostNames.length; i++)
+      if (hostError[hostNames[i]]) parts.push(hostError[hostNames[i]])
+    return parts.join("; ")
+  }
+
   function errorLine() {
     if (actionError !== "") return actionError
     if (errorText !== "") return errorText
     if (appError !== "") return appError
     if (!reachable) return "Could not reach herdr."
+    var hosts = hostProblems()
+    if (hosts !== "") return hosts
     return hiddenSessions > 0 ? hiddenSessions + " sessions not shown" : ""
   }
 

@@ -7,7 +7,7 @@ tmp=$(mktemp -d)
 # The fake's sleep carries this run's pid, so cleanup touches nothing else.
 trap 'pkill -f "[s]leep 32\.$$" 2>/dev/null || true; rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/shell/bin" "$tmp/bin" "$tmp/home/.config/omarchy"
-cp "$here/qmldir" "$here/HerdrActions.qml" "$here/HerdrModel.qml" "$here/HerdrStore.qml" "$here/tests/shared-store.qml" "$tmp/shell/"
+cp "$here/qmldir" "$here/HerdrActions.qml" "$here/HerdrModel.qml" "$here/HerdrStore.qml" "$here/tests/shared-store.qml" "$here/tests/late-hosts.qml" "$tmp/shell/"
 # A qmldir hides unlisted types from a root file in its directory; the plugin never loads HerdrModel that way.
 printf '%s\n' "HerdrModel 1.0 HerdrModel.qml" >> "$tmp/shell/qmldir"
 cp -r "$here/tests/app-subscription-stubs/Commons" "$tmp/shell/Commons"
@@ -39,3 +39,8 @@ chmod +x "$tmp/shell/bin/herdr-sessions" "$tmp/bin/hc"
 
 RUN_MARK=$$ TEST_DIR=$tmp HOME=$tmp/home QT_QPA_PLATFORM=offscreen PATH="$tmp/bin:$PATH" \
   timeout 30 qs -p "$tmp/shell/shared-store.qml"
+
+# Again with no hosts file at the start: the run creates it (#42).
+rm -f -- "$tmp/home/.config/omarchy/herdr.json" "$tmp/calls" "$tmp/slow"
+RUN_MARK=$$ TEST_DIR=$tmp HOME=$tmp/home QT_QPA_PLATFORM=offscreen PATH="$tmp/bin:$PATH" \
+  timeout 40 qs -p "$tmp/shell/late-hosts.qml"
