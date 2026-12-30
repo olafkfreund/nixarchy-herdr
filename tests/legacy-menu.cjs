@@ -138,8 +138,10 @@ const vm = require('node:vm');
   // --force only after the busy confirmation; never through --host
   m.newField.text = 'go';
   m.herd.agentBusy = (st) => st === 'working';
+  m.promptConfirm.dialog.selectedIndex = 1;
   m.submitPrompt(false);
   assert.equal(m.root.promptConfirmOpen, true);
+  assert.equal(m.promptConfirm.dialog.selectedIndex, 0, 'the question opens on Cancel');
   assert.equal(m.promptProc.running, false, 'busy asks first');
   m.root.promptConfirmOpen = false;
   m.submitPrompt(true);

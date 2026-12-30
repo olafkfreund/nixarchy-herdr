@@ -46,6 +46,7 @@ PanelKeyCatcher {
   readonly property real chrome: {
     var count = 3
     var height = headerRow.height + rule.height + footer.height
+    if (hostBox.visible) { count += 1; height += hostBox.height }
     if (staleBox.visible) { count += 1; height += staleBox.height }
     if (configBox.visible) { count += 1; height += configBox.height }
     if (emptyBox.visible) { count += 1; height += emptyBox.height }
@@ -54,6 +55,9 @@ PanelKeyCatcher {
 
   readonly property real listCap:
     Math.max(Style.space(40), card.maxHeight - card.chrome)
+
+  // One width for every status mark, so the titles keep one left edge.
+  readonly property int markWidth: Math.round(Style.space(14) * card.panel.textScale)
 
   // What the host measures its card against.
   readonly property real bodyHeight: content.implicitHeight
@@ -264,6 +268,36 @@ PanelKeyCatcher {
 
     PanelSeparator { id: rule; width: parent.width }
 
+    // How each host answered, in the menu; the bar panel has no lines here.
+    Column {
+      id: hostBox
+      readonly property var lines: panel.hostLines()
+      width: parent.width
+      visible: lines.length > 0
+      spacing: Style.space(1)
+      // In words and all of them: the lines have marks, and stop at three failures.
+      Accessible.role: Accessible.StaticText
+      Accessible.name: panel.hostsSpoken()
+
+      Repeater {
+        model: hostBox.lines
+
+        Text {
+          required property var modelData
+          width: hostBox.width
+          text: modelData.text
+          textFormat: Text.PlainText
+          wrapMode: modelData.bad ? Text.NoWrap : Text.Wrap
+          maximumLineCount: modelData.bad ? 1 : 2
+          elide: Text.ElideRight
+          font.family: panel.fontFamily
+          font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
+          color: modelData.bad ? panel.urgent : Qt.alpha(panel.foreground, .82)
+          Accessible.ignored: true
+        }
+      }
+    }
+
     Item {
       id: staleBox
       width: parent.width
@@ -275,9 +309,11 @@ PanelKeyCatcher {
         anchors.verticalCenter: parent.verticalCenter
         width: parent.width
         text: panel.errorLine()
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: text
         textFormat: Text.PlainText
-        wrapMode: panel.remote ? Text.Wrap : Text.NoWrap
-        maximumLineCount: panel.remote ? 3 : 1
+        wrapMode: Text.Wrap
+        maximumLineCount: 3
         elide: Text.ElideRight
         font.family: panel.fontFamily
         font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
@@ -298,6 +334,8 @@ PanelKeyCatcher {
         width: parent.width
         text: panel.appConfigLine()
         textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        maximumLineCount: 3
         elide: Text.ElideRight
         font.family: panel.fontFamily
         font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
@@ -314,7 +352,12 @@ PanelKeyCatcher {
       width: parent.width
       visible: panel.sessions.length > 0
       clip: true
-      model: panel.sessions
+      // A plain array would reset the list on every poll: scroll position, hover
+      // and all. This one follows each row by its id and only changes the data.
+      model: ScriptModel {
+        values: panel.sessions
+        objectProp: "rowId"
+      }
       spacing: Style.space(1)
       boundsBehavior: Flickable.StopAtBounds
       flickableDirection: Flickable.VerticalFlick
@@ -323,7 +366,12 @@ PanelKeyCatcher {
 
       // Grows with what it holds and stops at whatever the card has left
       // once the header and the footer have had their share.
-      height: Math.min(contentHeight, card.listCap)
+      // A step behind contentHeight: rows come and go one by one, and a direct
+      // binding would run into itself and stop at the wrong height.
+      property real wanted: 0
+      function fit() { wanted = contentHeight }
+      onContentHeightChanged: Qt.callLater(fit)
+      height: Math.min(wanted, card.listCap)
 
       delegate: Rectangle {
         id: row
@@ -333,6 +381,7 @@ PanelKeyCatcher {
         Accessible.role: Accessible.ListItem
         // sessionLabel already names the host, when there is one.
         Accessible.name: panel.sessionLabel(modelData) + ", " + panel.countLabel(modelData)
+                         + (panel.noteLabel(modelData) ? ", " + panel.noteLabel(modelData) : "")
         Accessible.focused: panel.cursorOnSession(row.index) && !panel.agentAt(panel.cursor)
         readonly property alias agentRepeater: agentRepeater
 
@@ -370,31 +419,31 @@ PanelKeyCatcher {
           anchors.rightMargin: Style.space(6)
           spacing: Style.space(7)
 
-          // The dot is the session's own state at a glance: red when an
-          // agent in there is blocked, accent while one is working, grey
-          // when it is idle and fainter still when the server is down.
+          // The mark is the session's own state at a glance, by shape and by
+          // colour: that of its loudest agent, or a dash when the server is down.
           Item {
-            width: Style.space(14)
-            height: Style.space(14)
+            width: card.markWidth
+            height: sessionTitle.height
             anchors.top: parent.top
-            anchors.topMargin: Style.space(3)
 
             Text {
               anchors.centerIn: parent
-              text: panel.iconDot
+              text: panel.sessionMark(row.modelData)
+              Accessible.ignored: true
               textFormat: Text.PlainText
               font.family: panel.fontFamily
-              font.pixelSize: Math.round(Style.space(7) * card.panel.textScale)
+              font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
               color: panel.statusColor(row.modelData)
             }
           }
 
           Column {
             id: agentColumn
-            width: parent.width - Style.space(21) - actions.width - rowContent.spacing
+            width: parent.width - card.markWidth - rowContent.spacing - actions.width - rowContent.spacing
             spacing: Style.space(2)
 
             Item {
+              id: sessionTitle
               width: parent.width
               height: name.implicitHeight
 
@@ -572,11 +621,14 @@ PanelKeyCatcher {
                   // a two-line agent still reads as one entry starting at
                   // the top instead of a bracket around a paragraph.
                   anchors.top: parent.top
-                  anchors.topMargin: agentRow.pad + Style.space(3)
-                  text: panel.iconDot
+                  anchors.topMargin: agentRow.pad
+                  width: card.markWidth
+                  horizontalAlignment: Text.AlignHCenter
+                  text: panel.statusMark(agentRow.modelData.status)
+                  Accessible.ignored: true
                   textFormat: Text.PlainText
                   font.family: panel.fontFamily
-                  font.pixelSize: Math.round(Style.space(5) * card.panel.textScale)
+                  font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
                   color: panel.agentColor(agentRow.modelData.status)
 
                   SequentialAnimation on opacity {
@@ -790,7 +842,7 @@ PanelKeyCatcher {
     Item {
       id: emptyBox
       width: parent.width
-      height: panel.sessions.length === 0 && panel.reachable
+      height: panel.sessions.length === 0 && empty.text !== ""
         ? empty.implicitHeight + Style.space(16) : 0
       visible: height > 0
 
@@ -799,8 +851,10 @@ PanelKeyCatcher {
         anchors.centerIn: parent
         width: parent.width
         horizontalAlignment: Text.AlignHCenter
-        text: panel.pinnable === false
-          ? "No herdr sessions. Press n to start one." : "No herdr sessions."
+        text: panel.emptyText()
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
+        wrapMode: Text.Wrap
         textFormat: Text.PlainText
         font.family: panel.fontFamily
         font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
@@ -836,9 +890,7 @@ PanelKeyCatcher {
   ConfirmOverlay {
     id: destroyConfirm
     opened: panel.confirmOpen
-    // ConfirmDialog draws the message with the shell's own Text, so
-    // `textFormat` there is not ours to set and the session name - which
-    // is whatever was passed to `herdr --session` - is stripped instead.
+    // Session names and titles are external text: plain, and stripped as well.
     message: panel.plain(panel.confirmMessage())
     confirmText: panel.confirmAction === "delete" ? "Delete" : "Kill"
     foreground: panel.foreground

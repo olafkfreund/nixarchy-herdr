@@ -240,7 +240,8 @@ Panel {
         readonly property int fullHeight: Math.round(Style.bar.iconFont * 0.95)
         height: count.text === "" ? Math.round(fullHeight * 0.55) : fullHeight
         width: count.text === "" ? height : Math.max(height, count.implicitWidth + Math.round(height * 0.45))
-        radius: height / 2
+        // Square when something needs you, so the shape says it without the colour.
+        radius: Math.round(height * (herd.blockedCount > 0 || herd.appMark ? 0.2 : 0.5))
         color: herd.badgeColor()
         // A rim in the bar's own background separates the badge from the
         // glyph it sits on, so the corner it covers still reads as a corner

@@ -38,7 +38,20 @@ for (const name of ['priority', 'noteLabel', 'noteColor', 'statusColor', 'badgeC
                     'setTextScale', 'textBigger', 'textSmaller', 'textReset', 'applyTextScale',
                     'agentKey', 'sessionKey', 'agentWants', 'updateAttention', 'blinking', 'agentColor',
                     'togglePin', 'moveCursor', 'rowAt', 'navRowsFor', 'rowKey', 'rebuild', 'bestRow',
-                    'attentionRank', 'agentAt', 'appConfigLine']) fn(name);
+                    'attentionRank', 'agentAt', 'appConfigLine', 'statusMark', 'sessionMark']) fn(name);
+
+// #43: every status has a mark of its own, whatever the colours are.
+{
+  const marks = ['blocked', 'error', 'done', 'working', 'idle', 'unknown'].map((s) => ctx.statusMark(s));
+  assert.deepEqual(marks, ['▲', '✕', '✓', '●', '○', '?']);
+  assert.equal(new Set(marks).size, marks.length);
+  assert.equal(ctx.statusMark(undefined), '?');
+  assert.equal(ctx.sessionMark({ running: false, blocked: 1 }), '–', 'stopped');
+  assert.equal(ctx.sessionMark({ running: true, blocked: 1, done: 2 }), '▲', 'the loudest agent');
+  assert.equal(ctx.sessionMark({ running: true, done: 2, working: 1 }), '✓');
+  assert.equal(ctx.sessionMark({ running: true, working: 1 }), '●');
+  assert.equal(ctx.sessionMark({ running: true }), '○');
+}
 
 // Properties are bindings in QML: evaluate the same expressions as getters.
 const prop = (name, re) => {
