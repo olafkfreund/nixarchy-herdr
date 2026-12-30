@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 41
 spec: spec/2026-12-30-41-safety-races.md
 # coders: none. The steps are short and share files, so the manager does them in one session.
