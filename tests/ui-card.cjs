@@ -153,4 +153,15 @@ assert.ok(source.indexOf('id: staleBox') < source.indexOf('id: configBox') &&
     assert.match(text, /^(\| `Esc` \| |ESCAPE +→ )Close the output shown by `?v`?, or clear the filter/m, `${what}: Esc in the filter line`);
   assert.match(sheet, /^PAGE UP {2}\/ {2}PAGE DOWN +→/m);
 }
+// the host page's keys are in the README and in the printed sheet (#46)
+{
+  const readme = fs.readFileSync(`${__dirname}/../README.md`, 'utf8').split('### Your hosts (after `m`)')[1].split('\n### ')[0];
+  const sheet = require('node:child_process').execFileSync('bash', [`${__dirname}/../bin/herdr-menu-keys`, '--print'], { encoding: 'utf8' });
+  const hosts = sheet.split('── Hosts (after m)')[1].split('\n── ')[0];
+  for (const [k, sheetKey] of [['Enter', 'RETURN'], ['t', 't'], ['n', 'n'], ['x', 'x'], ['r', 'r'], ['Esc', 'ESCAPE']]) {
+    assert.ok(readme.includes(`| \`${k}\` |`), `README: ${k}`);
+    assert.ok(new RegExp(`^${sheetKey} +→ `, 'm').test(hosts), `sheet: ${sheetKey}`);
+  }
+  assert.match(sheet, /^m +→ /m);
+}
 console.log('ui-card ok');
