@@ -29,11 +29,13 @@ x                          → Destroy what the row allows: kill, delete or end 
 SHIFT + K                  → Destroy, same as x
 i                          → Interrupt the desktop-app agent under the cursor
 w                          → Why a classic herdr agent is in its state; again hides
+v                          → Last 40 lines of the agent's output; again reads anew
+PAGE UP  /  PAGE DOWN      → Scroll that output
 +  /  -  /  0              → Text bigger, smaller, reset (not in an input line)
 CTRL + =  /  -  /  0       → Text size, also in an input line
 ?                          → Show this sheet
 r                          → Refresh
-ESCAPE                     → Clear the filter, or close
+ESCAPE                     → Close the output, clear the filter, or close
 ── Filter line (after /) ─────────
 RETURN                     → Back to the list, filter kept
 ESCAPE                     → Clear the filter

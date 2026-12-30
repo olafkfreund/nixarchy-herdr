@@ -141,4 +141,14 @@ assert.ok(source.indexOf('id: staleBox') < source.indexOf('id: configBox') &&
   assert.match(tint, /height: agentRow\.baseHeight/);
   assert.doesNotMatch(tint, /anchors\.fill/);
 }
+// #45: the new keys are in both places a user looks.
+{
+  const readme = fs.readFileSync(`${__dirname}/../README.md`, 'utf8');
+  const sheet = require('node:child_process').execFileSync('bash', [`${__dirname}/../bin/herdr-menu-keys`, '--print'], { encoding: 'utf8' });
+  assert.match(readme, /^\| `v` \| .*last 40 lines/m);
+  assert.match(readme, /`PageUp`, `PageDown` and the mouse wheel scroll/);
+  assert.match(readme, /^\| `Esc` \| Close the output shown by `v`/m);
+  assert.match(sheet, /^v +→ Last 40 lines/m);
+  assert.match(sheet, /^PAGE UP {2}\/ {2}PAGE DOWN +→/m);
+}
 console.log('ui-card ok');

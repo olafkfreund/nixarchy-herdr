@@ -976,7 +976,7 @@ PanelKeyCatcher {
                       radius: width / 2
                       height: Math.max(Style.space(6), parent.height * peekBlock.shown / Math.max(1, peekText.implicitHeight))
                       y: (parent.height - height) * -peekText.y / Math.max(1, peekBlock.overflow)
-                      color: Qt.alpha(panel.foreground, .4)
+                      color: Qt.alpha(panel.foreground, .62)
                     }
                   }
                 }
