@@ -271,7 +271,8 @@ Revert the merge commit. No stored data or settings change.
 
 ## Deviations
 
-None yet.
+- O1: the cases for each empty text are in `tests/session-actions.cjs`, which
+  already has the store's state, not in `tests/ui-model.cjs`.
 
 ## Evidence
 
@@ -311,3 +312,15 @@ The scroll measurement, which Codex could not repeat, is the manager's own.
 - codex r1 F4 no test follows the cursor, explanation, blinking and hover through a poll => fixed (plan/2026-12-30-43-visuals-accessibility.md)
 - codex r1 F5 many failed hosts push the sessions and the footer out of the menu => fixed (plan/2026-12-30-43-visuals-accessibility.md)
 - codex r1 F6 the headless test cannot see the reply or the badge, and must not read the real setup => fixed (plan/2026-12-30-43-visuals-accessibility.md)
+
+Codex (model not reported) reviewed the diff on 2026-12-30: NOT READY. The manager
+confirmed all six in the code; the first two failed in a new test before the fix.
+The fixes were not reviewed again.
+
+- codex-diff r1: 6 findings
+- codex-diff r1 F1 [blocker] on a small pinned card at a large text size the question has no height while Kill still works => fixed (8c6318c)
+- codex-diff r1 F2 a narrowed pin at 1.6 pushes Cancel off the left edge => fixed (8c6318c)
+- codex-diff r1 F3 the empty text names every host it waits for, without a limit => fixed (8c6318c)
+- codex-diff r1 F4 the click-through test looks at a property that does not exist => fixed (8c6318c)
+- codex-diff r1 F5 no test moves or removes the row under a resting pointer => fixed (8c6318c)
+- codex-diff r1 F6 the scroll test never compares the row's position => fixed (8c6318c)
