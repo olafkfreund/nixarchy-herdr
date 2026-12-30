@@ -19,6 +19,8 @@
 #                 send stdin to that agent, wait for it, print what it shows
 #   hosts-add <h>, hosts-remove <h>
 #                 change the list of other machines in herdr.json
+#   hosts-suggest names this machine knows that are not in that list
+#   health        the version of herdr and whether its config is valid
 #   --host <h> <command>
 #                 run any of the above against another machine over ssh
 #   demo on|off   invented sessions instead of yours, for screenshots
@@ -258,6 +260,7 @@ require_tools() {
   case ${1-} in
     app-*) command -v hc >/dev/null 2>&1 || die "could not read herdr-core" ;;
     list|hosts-*) return 0 ;;
+    health) [[ -n $HOST ]] || command -v herdr >/dev/null 2>&1 || die "herdr is not installed" ;;
     *) command -v herdr >/dev/null 2>&1 || die "herdr is not installed" ;;
   esac
 }
@@ -858,22 +861,28 @@ ssh_reason() {
   esac
 }
 
-cmd_list_remote() {
-  local windows pid rc=0 raw
+# remote_script <arguments>: runs this script on the host, with its answer in
+# $RUN_DIR/remote.out. What that says is for the caller to check.
+remote_script() {
+  local pid rc=0
   local -a SSH_OPTS
   run_dir_init || die "could not make a temporary directory"
   ssh_options
   (
     ulimit -f "$((TOTAL_BYTE_CAP / 1024 + 1))" || exit 1
-    exec timeout -k 1 8 ssh "${SSH_OPTS[@]}" -- "$HOST" "bash -s -- list --no-windows"
+    exec timeout -k 1 8 ssh "${SSH_OPTS[@]}" -- "$HOST" "bash -s -- $1"
   ) < "$SCRIPT" > "$RUN_DIR/remote.out" 2> "$RUN_DIR/remote.err" &
   pid=$!
   JOB_PIDS+=("$pid")
   wait "$pid" || rc=$?
   JOB_PIDS=()
-  raw="$RUN_DIR/remote.out"
-  (( $(stat -c %s -- "$raw") <= TOTAL_BYTE_CAP )) || die "$HOST answered with too much to read safely"
+  (( $(stat -c %s -- "$RUN_DIR/remote.out") <= TOTAL_BYTE_CAP )) || die "$HOST answered with too much to read safely"
   (( rc == 0 )) || die "$(ssh_reason "$rc" "$RUN_DIR/remote.err")"
+}
+
+cmd_list_remote() {
+  local windows
+  remote_script "list --no-windows"
   windows=$(window_map || true)
   # An error from there is shown only if it is one `list` itself can give.
   # `kind` marks a desktop-app row, whose keys act through this machine's hc:
@@ -891,7 +900,7 @@ cmd_list_remote() {
           + "|herdr session list failed \\(exit [0-9]{1,3}\\)|unexpected output from herdr)\\z")) then
         {ok: false, error: ($host + ": " + .error), sessions: []}
       else error("shape") end
-  ' "$raw" 2>/dev/null || die "unexpected output from $HOST"
+  ' "$RUN_DIR/remote.out" 2>/dev/null || die "unexpected output from $HOST"
 }
 
 # ------------------------------------------------------------- open a session
@@ -1226,6 +1235,140 @@ hosts_change() {
   mv -fT -- "$HOSTS_NEW" "$real" 2>/dev/null || die "could not write herdr.json"
   HOSTS_NEW=""
   printf '{"ok":true}\n'
+}
+
+# Names to offer for the list, from what this machine knows already. Nothing
+# here contacts one of them.
+SUGGEST_BYTE_CAP=1048576
+
+# The Host names in ~/.ssh/config and the files it includes, one level down,
+# without patterns and without hosts one only pushes to (User git).
+ssh_config_names() {
+  local config="$HOME/.ssh/config" include file
+  [[ -f $config ]] || return 0
+  {
+    cat -- "$config"
+    while IFS= read -r include; do
+      include=${include/#\~\//$HOME/}
+      [[ $include == /* ]] || include="$HOME/.ssh/$include"
+      while IFS= read -r file; do
+        # A block does not go on into the next file.
+        [[ ! -f $file ]] || { printf '\nMatch all\n'; cat -- "$file"; }
+      done < <(compgen -G "$include" || true)
+    done < <(ssh_config_words include "$config")
+  } 2>/dev/null | head -c "$((SUGGEST_BYTE_CAP + 1))" > "$RUN_DIR/ssh.config"
+  (( $(wc -c < "$RUN_DIR/ssh.config") <= SUGGEST_BYTE_CAP )) || return 0
+  ssh_config_words host "$RUN_DIR/ssh.config"
+}
+
+# ssh_config_words <include|host> <file>: the words after that keyword, one a line.
+ssh_config_words() {
+  awk -v want="$1" '
+    function flush(  i) { if (!git) for (i = 1; i <= n; i++) print names[i]; n = 0; git = 0 }
+    {
+      gsub(/"/, ""); sub(/^[ \t]+/, ""); sub(/[ \t\r]+$/, "")
+      count = split($0, word, /[ \t]*=[ \t]*|[ \t]+/); key = tolower(word[1])
+      if (key == "host" || key == "match") flush()
+      if (key == "user" && word[2] == "git") git = 1
+      if (key == want) for (i = 2; i <= count; i++) names[++n] = word[i]
+      if (want == "include") flush()
+    }
+    END { flush() }' "$2"
+}
+
+# suggest_from <file> <label> <jq filter> <command...>: what a program answers,
+# as [{name, from, offline}]. A source that fails leaves no file.
+suggest_from() {
+  local file="$RUN_DIR/$1" label=$2 filter=$3 rc=0
+  shift 3
+  command -v "$1" >/dev/null 2>&1 || return 0
+  (bounded 2 "$@" </dev/null 2>/dev/null | head -c "$((SUGGEST_BYTE_CAP + 1))" > "$file.raw"
+    exit "${PIPESTATUS[0]}") || rc=$?
+  (( rc == 0 && $(wc -c < "$file.raw") <= SUGGEST_BYTE_CAP )) || return 0
+  jq -c --arg from "$label" "[$filter | {name, from: \$from, offline: (.offline == true)}]" \
+    "$file.raw" > "$file.part" 2>/dev/null && mv -- "$file.part" "$file"
+}
+
+cmd_hosts_suggest() {
+  local i pid busy me
+  run_dir_init || die "could not make a temporary directory"
+  { ssh_config_names | jq -Rnc '[inputs | {name: ., from: "ssh config", offline: false}]' > "$RUN_DIR/1.part" &&
+      mv -- "$RUN_DIR/1.part" "$RUN_DIR/1"; } &
+  JOB_PIDS+=("$!")
+  # shellcheck disable=SC2016 # jq variables, not shell ones
+  suggest_from 2 Tailscale '((.Self.DNSName? // "") | tostring | split(".")[0]) as $self
+    | .Peer[]? | objects | select(.OS == "linux" or .OS == "macOS" or .OS == "windows")
+    | select(.DNSName | type == "string") | {name: (.DNSName | split(".")[0]), offline: (.Online == false)}
+    | select(.name != $self)' tailscale status --json &
+  JOB_PIDS+=("$!")
+  suggest_from 3 herdr '.[] | objects | {name: .target}' herdr machine list --json &
+  JOB_PIDS+=("$!")
+  suggest_from 4 hc '.machines[] | objects | {name: .target}' hc machine ls --json &
+  JOB_PIDS+=("$!")
+  # Not a plain wait: something a source left behind could hold it for ever.
+  for ((i = 0; i < 80; i++)); do
+    busy=0
+    for pid in "${JOB_PIDS[@]}"; do ! kill -0 "$pid" 2>/dev/null || busy=1; done
+    (( busy )) || break
+    sleep 0.05
+  done
+  me=$(uname -n)
+  : > "$RUN_DIR/listed"
+  [[ ! -f $HOSTS_FILE ]] || head -c "$SESSION_FILE_CAP" -- "$HOSTS_FILE" > "$RUN_DIR/listed" 2>/dev/null || true
+  for i in 1 2 3 4; do [[ -f $RUN_DIR/$i ]] || printf '[]\n' > "$RUN_DIR/$i"; done
+  jq -sc --arg me "${me%%.*}" --rawfile listed "$RUN_DIR/listed" '
+    (try ($listed | fromjson | .hosts | arrays) catch []) as $have
+    | add
+    | map(select((.name | type) == "string" and (.name | test("\\A[A-Za-z0-9][A-Za-z0-9.-]{0,62}\\z"))))
+    | map(select(.name as $n | ($have | index($n)) == null
+        and ($n | ascii_downcase) != ($me | ascii_downcase) and $n != "localhost"
+        and (["constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable",
+              "toLocaleString", "toString", "valueOf"] | index($n)) == null))
+    | reduce .[] as $h ([]; (map(.name) | index($h.name)) as $i
+        | if $i == null then . + [$h | .from = [.from]]
+          else .[$i].from |= (if index($h.from) then . else . + [$h.from] end)
+            | .[$i].offline |= (. or $h.offline) end)
+    | {ok: true, hosts: (sort_by(.name) | .[:100])}
+  ' "$RUN_DIR/1" "$RUN_DIR/2" "$RUN_DIR/3" "$RUN_DIR/4" || die "could not read the suggestions"
+}
+
+# ---------------------------------------------------------------- health
+
+# A host's herdr, as far as herdr itself can tell: its version, and whether its
+# config is valid. Runs on the host, and its answer is checked again here.
+# shellcheck disable=SC2016 # jq variables, not shell ones
+HEALTH_JQ=$TEXT_JQ'
+  def line: clean | split("\n") | map(gsub("^\\s+|\\s+$"; "") | select(. != "")) | .[0] // "" | cut(200);
+  def version: if test("\\A[0-9][0-9A-Za-z.+-]{0,31}\\z") then . else "" end;
+'
+
+cmd_health() {
+  if [[ -n $HOST ]]; then
+    remote_script health
+    jq -sce --arg host "$HOST" "$HEALTH_JQ"'
+      if length == 1 and (.[0] | type) == "object" then .[0] else error("shape") end
+      | if .ok == true and (.version | type) == "string" and (.note | type) == "string"
+          and (.config == "ok" or .config == "issues" or .config == "unknown") then
+          {ok: true, version: (.version | version), config, note: (.note[:2000] | line)}
+        elif .ok == false and (.error == "jq is not installed" or .error == "herdr is not installed"
+            or .error == "could not make a temporary directory") then
+          {ok: false, error: ($host + ": " + .error), sessions: []}
+        else error("shape") end
+    ' "$RUN_DIR/remote.out" 2>/dev/null || die "unexpected output from $HOST"
+    return
+  fi
+  local rc=0 version
+  run_dir_init || die "could not make a temporary directory"
+  version=$(bounded 2 herdr --version </dev/null 2>/dev/null | head -c 200 | tr -d '\000') || true
+  (bounded 2 herdr config check </dev/null 2>/dev/null | head -c 65536 > "$RUN_DIR/check"
+    exit "${PIPESTATUS[0]}") || rc=$?
+  jq -Rsc --arg version "${version#herdr }" --argjson rc "$rc" "$HEALTH_JQ"'
+    (clean | split("\n")[0]) as $first
+    | {ok: true, version: ($version | version),
+       config: (if $rc == 0 and $first == "config: ok" then "ok"
+                elif $rc == 1 and $first == "config: issues found" then "issues" else "unknown" end)}
+      + {note: (if $rc == 1 and $first == "config: issues found" then split("\n")[1:] | join("\n") | line else "" end)}
+  ' < "$RUN_DIR/check" || die "could not read herdr's answer"
 }
 
 # ------------------------------------------------------------ new session
@@ -1826,6 +1969,13 @@ case "${1:-list}" in
     action=${1#hosts-}; shift
     [[ -z $HOST ]] || die "the host list is this machine's"
     if demo_on; then printf '{"ok":true}\n'; else hosts_change "$action" "${1-}"; fi ;;
+  hosts-suggest)
+    [[ -z $HOST ]] || die "the host list is this machine's"
+    if demo_on; then
+      printf '%s\n' '{"ok":true,"hosts":[{"name":"build-box","from":["ssh config","Tailscale"],"offline":false},{"name":"laptop","from":["Tailscale"],"offline":true}]}'
+    else cmd_hosts_suggest; fi ;;
+  health)
+    if demo_on; then printf '{"ok":true,"version":"0.9.5","config":"ok","note":""}\n'; else cmd_health; fi ;;
   peek) shift; if demo_on; then demo_peek; else cmd_peek "${1-}" "${2-}"; fi ;;
   app-peek)
     shift
