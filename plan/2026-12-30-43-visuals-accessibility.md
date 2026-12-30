@@ -295,6 +295,8 @@ None yet.
 - O5: `node tests/ui-card.cjs` → exit 0
 - O6: `bash tests/card-view.sh` (case dialog) → exit 0
 - O7: `bash tests/card-view.sh` (case names) and `node tests/ui-menu.cjs` → exit 0
+- 4 red: `bash tests/card-view.sh` (after the diff review) → "smallest pin at 0.8: both buttons are in the card: got false, want true"
+- 6: every suite again after the review's fixes → exit 0, 375 script cases ok, shellcheck clean
 
 ## Review triage
 

@@ -701,7 +701,8 @@ Item {
     if (!listed || (herdrMissing && hcAvailable && !appListed)) return "Looking for sessions\u2026"
     var hosts = remote ? hostNames : []
     var waiting = hosts.filter(function (h) { return stateOfHost(h) === "checking" })
-    if (waiting.length > 0) return "Waiting for " + waiting.join(", ") + "\u2026"
+    if (waiting.length > 0) return "Waiting for " + waiting.slice(0, 3).join(", ")
+      + (waiting.length > 3 ? " and " + (waiting.length - 3) + " more" : "") + "\u2026"
     if (hosts.some(function (h) { return stateOfHost(h) === "down" }))
       return "No sessions found. Some hosts did not answer."
     if (herdrMissing) {

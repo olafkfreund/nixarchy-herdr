@@ -3,6 +3,7 @@
 import QtQuick
 import QtTest
 import Quickshell
+import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 
@@ -77,6 +78,10 @@ ShellRoot {
     property string fontFamily: Style.font.family
     function close() { opened = false }
   }
+  // Every action the fake script was asked for.
+  FileView { id: log; path: Quickshell.env("TEST_DIR") + "/calls"; blockLoading: true; printErrors: false }
+  function calls() { log.reload(); log.waitForJob(); return log.text() || "" }
+
   HerdrModel { id: model; remote: true; host: host; textScale: Number(Quickshell.env("TEXT_SCALE") || 1) }
 
   FloatingWindow {
@@ -90,8 +95,11 @@ ShellRoot {
       anchors.fill: parent
       color: Commons.Color.background
       Item {
-        anchors.fill: parent
-        anchors.margins: 12
+        id: frame
+        x: 12
+        y: 12
+        width: page.width - 24
+        height: page.height - 24
         Card { id: card; panel: model; maxHeight: parent.height }
       }
     }
@@ -161,7 +169,6 @@ ShellRoot {
         return same(box().dialog.selectedIndex, 0, "it opens on Cancel")
           && same(inside(button("Cancel")) && inside(button("Kill")), true, "both buttons are in the card")
           && same(flick() !== null && flick().contentHeight > flick().height, true, "500 names scroll")
-          && (shoot(), true)
       })
       // Scrolling reaches the last name and leaves the selection alone.
       var y0 = 0
@@ -196,9 +203,20 @@ ShellRoot {
       }
       parked(Qt.Key_Return); parked(Qt.Key_Enter)
       // A click outside cancels, and does not open the row below it.
-      add(function () { answers = []; ask() }, opened, function () { input.mouseClick(card, 3, card.height - 3); return true })
-      add(function () {}, function () { return !model.confirmOpen }, function () {
-        return same(answers, ["no"], "a click outside cancels") && same(model.actionProc ? model.actionProc.running : false, false, "and starts nothing")
+      var onRow = function () { var p = text("a1a").mapToItem(card, 0, 5); return { x: 6, y: p.y } }
+      var wait = function () { return Date.now() - mark > 300 }
+      add(function () { answers = []; ask() }, opened, function () {
+        var p = onRow(), d = box().dialog.mapToItem(card, 0, 0)
+        if (!same(p.x < d.x && p.y > 0 && p.y < card.height, true, "the click is on a row, beside the dialog")) return false
+        input.mouseClick(card, p.x, p.y); return true
+      })
+      add(function () {}, function () { return !model.confirmOpen && wait() }, function () {
+        return same(answers, ["no"], "a click outside cancels") && same(calls(), "", "and starts nothing")
+      })
+      // The same click without the dialog does open it, so the check above sees it.
+      add(function () { var p = onRow(); input.mouseClick(card, p.x, p.y) }, function () { return calls() !== "" }, function () {
+        host.opened = true
+        return same(/s1/.test(calls()), true, "the row was opened: " + calls())
       })
       // On purpose: one answer each, by key and by click.
       add(function () { answers = []; ask() }, opened, function () { input.keyClick(Qt.Key_Tab); input.keyClick(Qt.Key_Return); input.keyClick(Qt.Key_Return); return true })
@@ -215,16 +233,37 @@ ShellRoot {
         return same(size() > small * 1.8, true, "text at 1.6 against 0.8: " + size() + " and " + small)
           && same(inside(button("Cancel")) && inside(button("Kill")), true, "the buttons still fit")
       })
+      // The smallest pinned card (Panel.qml: 210 by 120, less its padding and
+      // border), at every text size: a line of the question and both buttons.
+      var smallest = function (scale) {
+        add(function () {
+          model.closeConfirm(); model.textScale = scale
+          var inset = 2 * Style.spacing.popupPadding + 4
+          frame.width = Style.space(210) - inset; frame.height = Style.space(120) - inset
+          ask()
+        }, opened, function () {
+          var line = find(box(), function (i) { return i.text === box().message && i.font !== undefined })
+          var a = button("Cancel"), b = button("Kill"), where = "smallest pin at " + scale + ": "
+          return same(inside(a) && inside(b), true, where + "both buttons are in the card")
+            && same(a.mapToItem(card, a.width, 0).x <= b.mapToItem(card, 0, 0).x, true, where + "beside each other")
+            && same(inside(flick()) && flick().height >= line.contentHeight / line.lineCount - 1, true,
+                    where + "a whole line shows, " + flick().height + " of " + line.contentHeight / line.lineCount)
+            && same(flick().mapToItem(card, 0, flick().height).y <= a.mapToItem(card, 0, 0).y, true, where + "above the buttons")
+        })
+      }
+      smallest(0.8); smallest(1.0); smallest(1.6)
+      add(function () { shoot() }, function () { return shot }, always)
     } else if (which === "list") {
       var before
       add(function () { local(sessions(upTo(20), "a")) }, function () { return list() && list().count === 20 && list().contentHeight > 400 }, function () {
         list().contentY = 300
-        before = rowOf("a5a") || rowOf("a6a")
-        return before ? true : fail("no row in view after scrolling")
+        before = { title: "a5a", y: rowOf("a5a").y }
+        return same(before.y > 0 && before.y < card.height, true, "the row is in view after scrolling")
       })
       // The cursor stays on the first row, out of view: a poll must not go back to it.
       add(function () { local(sessions(upTo(20), "b")) }, function () { return text("b6a") !== null }, function () {
         return same(list().contentY, 300, "the scroll position after a poll")
+          && same(rowOf(before.title.replace("a", "b")).y, before.y, "the same agent is at the same place")
           && same(text("a6a"), null, "old data is gone")
       })
       // Fewer rows, and more again: the list is as tall as they need, up to its cap.
@@ -299,6 +338,44 @@ ShellRoot {
       add(function () { local(sessions(upTo(5), "b")) }, always, function () {
         return same(shownPane(), "w1:p1", "a poll under a resting pointer keeps the row")
       })
+      // Whatever moves, the hovered row is the one under the pointer, and no other.
+      var at = null
+      var hoveredTitles = function () {
+        var out = []
+        for (var i = 0; i < 8; i++) for (var s of ["a", "b"]) {
+          var t = text("h" + i + s)
+          if (t && find(t.parent, function (x) { return x.containsMouse === true && x.cursorShape !== undefined })) out.push(t.text)
+        }
+        return out
+      }
+      var underPointer = function () {
+        for (var i = 0; i < 8; i++) for (var s of ["a", "b"]) {
+          var t = text("h" + i + s); if (!t) continue
+          var top = t.parent.mapToItem(card, 0, 0).y
+          if (at.y >= top && at.y < top + t.parent.baseHeight) return [t.text]
+        }
+        return []
+      }
+      var swapped = function () { var s = session(1, "h"); s.agentList.reverse(); return s }
+      add(function () {
+        local(sessions(upTo(5), "h"))
+      }, function () { return text("h1a") !== null }, function () {
+        var p = text("h1a").mapToItem(card, 5, 5); at = { x: p.x, y: p.y }
+        input.mouseMove(card, at.x, at.y); return true
+      })
+      var hovers = function (what, rows) {
+        // Within a frame or two of the move: none until the pointer moves again
+        // is fine, another row is not.
+        add(function () { local(rows) }, function () {
+          var got = hoveredTitles()
+          return got.length === 0 || JSON.stringify(got) === JSON.stringify(underPointer())
+        }, always)
+      }
+      hovers("same rows", sessions(upTo(5), "h"))
+      hovers("agents swapped", [session(0, "h"), swapped(), session(2, "h")])
+      hovers("its session moved", sessions([1, 0, 2, 3], "h"))
+      hovers("its session gone", sessions([0, 2, 3], "h"))
+      hovers("nothing left under it", [])
     }
   }
   // A bit of everything, for the screenshots.

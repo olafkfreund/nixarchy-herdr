@@ -582,6 +582,7 @@ console.log('PASS: a failed host says why, and stops saying it');
   look({ herdrMissing: true, appError: 'x' }, '', '');
   look(hosts('ok'), 'Waiting for b…', NONE);
   look(hosts(), 'Waiting for a, b…', NONE);
+  look({ hostNames: Array.from({ length: 30 }, (_, i) => 'h' + i) }, 'Waiting for h0, h1, h2 and 27 more…', NONE);
   look(hosts('empty', 'down'), 'No sessions found. Some hosts did not answer.', NONE);
   look(hosts('empty', 'empty'), PRESS, NONE);
   look({ ...hosts('empty', 'empty'), herdrMissing: true, hcAvailable: false },

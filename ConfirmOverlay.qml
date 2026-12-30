@@ -89,15 +89,25 @@ Item {
       question.contentY = Math.max(0, Math.min(question.contentY + by, question.contentHeight - question.height))
     }
 
-    readonly property real chrome: contentTopInset + contentBottomInset + Style.space(20) + buttons.height
+    // A pinned card can be made small and keeps its size when the text grows.
+    // There the margins give way first, then the buttons, so that a line of the
+    // question is always in view above both of them.
+    readonly property bool tight: root.width < Style.space(260) * root.textScale
+      || root.height < Style.space(200) * root.textScale
+    readonly property real gap: Style.space(tight ? 6 : 20)
+    readonly property real margin: Style.space(tight ? 4 : 16)
+    readonly property real room: root.height - margin - contentTopInset - contentBottomInset - gap
+    readonly property real lineHeight: messageText.lineCount > 0 ? messageText.contentHeight / messageText.lineCount : 0
+    readonly property real buttonHeight: Math.max(Style.space(16),
+      Math.min(Math.round(Style.space(34) * root.textScale), Math.floor(room - lineHeight)))
 
     shadowSection: "popups"
-    width: Math.min(parent.width - Style.space(32), Math.round(Style.space(370) * root.textScale))
-    height: chrome + question.height
+    width: Math.min(parent.width - margin * 2, Math.round(Style.space(370) * root.textScale))
+    height: contentTopInset + contentBottomInset + gap + buttonHeight + question.height
     anchors.centerIn: parent
     color: Commons.Color.background
     borderSpec: Border.flat(Commons.Color.accent, Style.normalBorderWidth)
-    padding: Style.space(18)
+    padding: Style.space(tight ? 6 : 18)
     radius: Style.cornerRadius
 
     // A click beside the buttons is not a click outside.
@@ -116,8 +126,7 @@ Item {
         anchors.right: parent.right
         anchors.top: parent.top
         // As tall as the question, or as the surface has room for.
-        height: Math.max(0, Math.min(messageText.implicitHeight,
-                                     root.height - Style.space(16) - dialog.chrome))
+        height: Math.max(0, Math.min(messageText.implicitHeight, dialog.room - dialog.buttonHeight))
         contentWidth: width
         contentHeight: messageText.implicitHeight
         clip: true
@@ -156,8 +165,9 @@ Item {
             readonly property bool selected: dialog.selectedIndex === index
             readonly property color tone: index === 1 ? Commons.Color.urgent : root.foreground
 
-            width: Math.max(Math.round(Style.space(88) * root.textScale), label.implicitWidth + Style.space(20))
-            height: Math.round(Style.space(34) * root.textScale)
+            width: Math.min((question.width - buttons.spacing) / 2,
+                            Math.max(Math.round(Style.space(88) * root.textScale), label.implicitWidth + Style.space(20)))
+            height: dialog.buttonHeight
             color: selected ? Util.alpha(tone, index === 1 ? 0.22 : 0.08)
               : choiceMouse.containsMouse ? Util.alpha(tone, 0.06) : "transparent"
             borderSpec: Border.flat(selected ? (index === 1 ? Commons.Color.urgent : Commons.Color.accent)
@@ -172,6 +182,8 @@ Item {
             Text {
               id: label
               anchors.centerIn: parent
+              width: Math.min(implicitWidth, parent.width)
+              elide: Text.ElideRight
               text: choice.modelData
               Accessible.ignored: true
               textFormat: Text.PlainText
