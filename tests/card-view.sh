@@ -55,7 +55,7 @@ run() { # <case> <theme: dark|light> <text size>
 shots=${1-}
 [[ -z $shots ]] || { mkdir -p "$shots"; shots=$(cd "$shots" && pwd); }
 pids=()
-for c in list follow dialog names; do run "$c" dark 1.0 & pids+=($!); done
+for c in list follow dialog names filter pointer small; do run "$c" dark 1.0 & pids+=($!); done
 for theme in dark light; do
   for size in 0.8 1.6; do run look "$theme" "$size" & pids+=($!); done
 done

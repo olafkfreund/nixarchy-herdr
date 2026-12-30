@@ -33,6 +33,19 @@ ShellRoot {
     if (++step >= steps.length) { console.log("PASS: " + which); Qt.exit(0) }
   }
   function always() { return true }
+  function settled() { return Date.now() - mark > 350 }
+  // Moves the pointer there the way a hand does: more than one step.
+  function wiggle(p) { input.mouseMove(card, p.x, p.y + 4); input.mouseMove(card, p.x, p.y) }
+  function typed(s) { for (var i = 0; i < s.length; i++) input.keyClick(s[i]) }
+  function field(where) { return find(where || card, function (i) { return i.cursorDelegate !== undefined && i.Accessible.name === "Filter" }) }
+  function apps(agents) {
+    HerdrStore.hcAvailable = true
+    HerdrStore.appStale = false
+    HerdrStore.appSessions = [{ kind: "app", host: "", spaceId: "sp", name: "studio", running: true, readable: true, agents: agents.length,
+      blocked: 0, done: 0, working: agents.length, projects: [], windowAddress: "", agentList: agents }]
+    HerdrStore.notify()
+  }
+  function appAgent(pane, title, status) { return { pane: pane, title: title, status: status, seq: 1, cascade: [], cascadeKey: "" } }
 
   function find(item, pred) {
     if (!item) return null
@@ -102,6 +115,14 @@ ShellRoot {
         height: page.height - 24
         Card { id: card; panel: model; maxHeight: parent.height }
       }
+    }
+    // A second card on the same model, as the dropdown and the pin are.
+    Loader {
+      id: second
+      anchors.fill: parent
+      active: which === "filter"
+      visible: false
+      sourceComponent: Item { property alias card: twin; Card { id: twin; panel: model; maxHeight: 300 } }
     }
     TestCase { id: input; when: false; name: "input" }
   }
@@ -253,6 +274,118 @@ ShellRoot {
       }
       smallest(0.8); smallest(1.0); smallest(1.6)
       add(function () { shoot() }, function () { return shot }, always)
+    } else if (which === "filter") {
+      var all = null
+      var rows = function () { return model.navRows.length }
+      add(function () { local(sessions(upTo(12), "a")); card.forceActiveFocus() }, function () { return text("a0a") !== null }, function () {
+        all = rows()
+        return same(field() === null || !field().visible, true, "no line without a filter")
+      })
+      // Letters that are keys in the list are only text here.
+      add(function () { input.keyClick("/") }, function () { return field() && field().activeFocus }, function () {
+        typed("jxK /i")
+        return same(field().text, "jxK /i", "all of it was typed") && same(model.confirmOpen, false, "no question")
+          && same(rows(), 0, "nothing matches") && same(text("Nothing matches. Esc clears the filter.") !== null, true, "and it says so")
+      })
+      add(function () { input.keyClick(Qt.Key_Delete); input.keyClick(Qt.Key_Home); input.keyClick(Qt.Key_Delete) }, settled, function () {
+        return same(field().text, "xK /i", "Delete edits") && same(model.confirmOpen, false, "and asks nothing") && same(calls(), "", "nothing ran")
+      })
+      add(function () { input.keyClick(Qt.Key_Escape) }, always, function () {
+        return same(rows(), all, "Escape clears") && same(host.opened, true, "and does not close")
+          && same(card.activeFocus, true, "the list has the keys again") && same(field() === null || !field().visible, true, "the line is gone")
+      })
+      // Arrows move while typing; a poll changes neither text nor focus.
+      add(function () { input.keyClick("/"); typed("a1") }, function () { return rows() === 6 }, function () {
+        var was = model.cursor
+        input.keyClick(Qt.Key_Down); if (!same(model.cursor, was + 1, "Down moves")) return false
+        input.keyClick(Qt.Key_Up); return same(model.cursor, was, "Up moves back")
+          && same(text("6 of 24") !== null, true, "the count shows")
+      })
+      add(function () { shoot(); local(sessions(upTo(12), "a")) }, settled, function () {
+        return same(field().text, "a1", "a poll keeps the text") && same(field().activeFocus, true, "and the focus") && same(rows(), 6, "and the rows")
+      })
+      // Enter keeps the filter and gives the keys back; / returns to the line.
+      add(function () { input.keyClick(Qt.Key_Return) }, always, function () {
+        return same(card.activeFocus, true, "Enter goes to the list") && same(rows(), 6, "the filter stays") && same(calls(), "", "nothing was opened")
+          && same(field().visible, true, "the line stays")
+      })
+      add(function () { var was = model.cursor; input.keyClick("j"); same(model.cursor, was + 1, "j moves again"); input.keyClick("/") },
+        function () { return field().activeFocus }, function () { typed("0"); return same(field().text, "a10", "typing goes on") && same(rows(), 2, "narrower") })
+      // The other card on this model, as after pinning.
+      add(function () { host.activeCard = second.item.card; second.visible = true }, always, function () {
+        return same(field(second.item.card).text, "a10", "the other card has the text")
+          && same(find(second.item.card, function (i) { return i.text === "a10a" }) !== null, true, "and the rows")
+          && same(find(second.item.card, function (i) { return i.text === "a1a" }), null, "and only those")
+      })
+      add(function () { host.activeCard = card; second.visible = false; input.keyClick(Qt.Key_Return); input.keyClick(Qt.Key_Escape) }, always, function () {
+        return same(rows(), all, "Escape in the list clears") && same(host.opened, true, "without closing")
+      })
+      add(function () { input.keyClick(Qt.Key_Escape) }, always, function () { return same(host.opened, false, "the next one closes") })
+      // Closed from outside with a filter on: gone when it opens again.
+      add(function () { host.opened = true; card.forceActiveFocus(); input.keyClick("/"); typed("a10") }, function () { return rows() === 2 }, function () {
+        host.opened = false; return true
+      })
+      add(function () { host.opened = true; card.forceActiveFocus() }, always, function () {
+        input.keyClick("j")
+        return same(rows(), all, "all rows are back") && same(model.filterText, "", "no filter") && same(card.activeFocus, true, "the list has the keys")
+      })
+      // An empty line left with Enter closes; one with a question open takes no keys.
+      add(function () { input.keyClick("/"); input.keyClick(Qt.Key_Return) }, always, function () { return same(field() === null || !field().visible, true, "an empty line closes") })
+      // o goes to the agent under the cursor, not to the first of its space.
+      add(function () { local([]); apps([appAgent("t1", "One", "working"), appAgent("t2", "Two", "working")]) }, function () { return text("Two") !== null }, function () {
+        model.cursorToAgent(0, 1); input.keyClick("o"); return same(shownPane(), "t2", "on the second agent")
+      })
+      add(function () {}, function () { return calls() !== "" }, function () { return same(calls().trim(), "app-focus t2", "o") })
+    } else if (which === "pointer") {
+      // Two live agents, the pointer resting on the selected one.
+      var one = null
+      add(function () { apps([appAgent("t1", "One", "working"), appAgent("t2", "Two", "working")]) }, function () { return text("One") !== null }, function () {
+        card.forceActiveFocus(); one = text("One").mapToItem(card, 5, 5); wiggle(one)
+        return true
+      })
+      add(function () {}, function () { return shownPane() === "t1" }, function () { return true })
+      // Without a filter: the row that slides under it is not selected by that.
+      add(function () { wiggle(text("Two").mapToItem(card, 5, 5)); wiggle(one); model.moveCursor(1) }, settled, function () { return same(shownPane(), "t2", "the arrows win over a resting pointer") })
+      add(function () { apps([appAgent("t2", "Two", "working"), appAgent("t1", "One", "working")]) }, settled, function () { return same(shownPane(), "t2", "it follows its agent up") })
+      add(function () { apps([appAgent("t1", "One", "working"), appAgent("t2", "Two", "working")]) }, settled, function () {
+        return same(shownPane(), "t2", "and down again") && same(text("One").parent.lit, false, "the row under the pointer does not look selected")
+      })
+      add(function () { wiggle({ x: one.x + 9, y: one.y }) }, function () { return shownPane() === "t1" }, function () { model.setFilter("working"); return same(shownPane(), "t1", "a moved pointer selects") })
+      // The filter line moved the list down: rest on it again.
+      add(function () {}, settled, function () { one = text("One").mapToItem(card, 5, 5); wiggle(one); return same(shownPane(), "t1", "still selected") })
+      // A poll filters it out, and the other one slides under the pointer.
+      for (var again = 0; again < 2; again++)
+        add(function () { apps([appAgent("t1", "One", "idle"), appAgent("t2", "Two", "working")]) }, settled, function () {
+          input.keyClick("i"); input.keyClick("x"); input.keyClick("K"); input.keyClick("w")
+          return same(model.cursor, -1, "nothing is selected") && same(model.confirmOpen, false, "no question")
+            && same(Math.abs(text("Two").mapToItem(card, 0, 0).y - (one.y - 5)) < 12, true, "the other agent is under the pointer")
+        })
+      add(function () {}, settled, function () { return same(calls(), "", "nothing ran") })
+      // The same key does act once a row is selected, so the check above sees it.
+      add(function () { input.keyClick("j"); input.keyClick("i") }, function () { return calls() !== "" }, function () { return same(calls().trim(), "app-interrupt t2", "i") })
+    } else if (which === "small") {
+      var fitsIn = function (scale) {
+        add(function () {
+          model.setFilter(""); model.textScale = scale
+          var inset = 2 * Style.spacing.popupPadding + 4
+          frame.width = Style.space(210) - inset; frame.height = Style.space(120) - inset
+          var s = sessions(upTo(5), "a"); s[4].agentList[0].status = "blocked"; s[4].blocked = 1
+          local(s); card.forceActiveFocus(); input.keyClick("/"); typed("a1")
+        }, function () { return text("a1a") !== null && text("a4a") === null && settled() }, function () {
+          var where = "smallest pin at " + scale + ": "
+          var f = field().parent, note = find(f, function (i) { return i.text !== undefined && /^2/.test(i.text) && i.font !== undefined })
+          var edge = function (i) { var p = i.mapToItem(card, 0, 0); return { l: p.x, t: p.y, r: p.x + i.width, b: p.y + i.height } }
+          var a = edge(field()), n = edge(note), l = edge(list())
+          return same(a.l >= 0 && n.r <= card.width + 1 && a.r <= n.l + 1, true, where + "the text and the count are beside each other: " + JSON.stringify([a, n]))
+            && same(a.r - a.l > 30 * scale, true, where + "there is room to type")
+            && same(note.truncated, false, where + "the count is whole: " + note.text)
+            && same(/1/.test(note.text.slice(1)), true, where + "and says one is hidden")
+            && same(a.b <= l.t && l.b <= card.height + 1, true, where + "the list is under it, inside the card: " + JSON.stringify([l, card.height]))
+            && same(l.b - l.t >= text("a1a").height, true, where + "a line of a row shows")
+        })
+      }
+      fitsIn(0.8); fitsIn(1.0); fitsIn(1.6)
+      add(function () { shoot() }, function () { return shot }, always)
     } else if (which === "list") {
       var before
       add(function () { local(sessions(upTo(20), "a")) }, function () { return list() && list().count === 20 && list().contentHeight > 400 }, function () {
@@ -333,7 +466,7 @@ ShellRoot {
       add(function () {
         local(sessions(upTo(5), "a"))
         var t = text("a1a"); var p = t.mapToItem(card, 5, 5)
-        input.mouseMove(card, p.x, p.y)
+        wiggle(p)
       }, function () { return shownPane() === "w1:p1" }, function () { return true })
       add(function () { local(sessions(upTo(5), "b")) }, always, function () {
         return same(shownPane(), "w1:p1", "a poll under a resting pointer keeps the row")

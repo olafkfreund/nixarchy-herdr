@@ -106,7 +106,7 @@ for (const name of ['validName', 'validPane', 'run', 'openSession', 'focusAgent'
                     'settle', 'notify', 'requestExplain', 'explainStore', 'explainStartFailed',
                     'endExplainRun', 'applyExplain', 'hideExplain', 'syncExplain',
                     'parseHosts', 'hostsLoaded', 'hostsReload', 'hostReason',
-                    'agentPlace', 'filterRows', 'setFilter', 'filterNote', 'hiddenByFilter', 'agentCalls']) {
+                    'agentPlace', 'filterRows', 'setFilter', 'filterNote', 'hiddenByFilter', 'agentCalls', 'statusMark']) {
   const match = fnSource(name);
   assert.ok(match, `Missing function: ${name}`);
   vm.runInContext(match[0], context);
@@ -1601,6 +1601,7 @@ console.log('PASS: the error line order, no destroy button on app rows, the i ke
   assert.equal(context.allSessions[0].agentList.length, 3, 'the whole list is not touched');
   assert.equal(context.agentCount, 3); assert.equal(context.blockedCount, 2);
   assert.equal(context.filterNote(), '2 of 7 \u00b7 1 hidden needs you', 'the app error counts, as on the badge');
+  assert.equal(context.filterNote(true), '2/7 \u25b21', 'the short one, for a small card');
   shown('stopped'); assert.equal(context.filterNote(), '1 of 7 \u00b7 3 hidden need you');
 
   // Typing: the row stays selected while it matches, else the loudest is.

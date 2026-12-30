@@ -394,7 +394,7 @@ Item {
   }
 
   // "2 of 9", in rows the arrow keys walk, and who is calling from behind it.
-  function filterNote() {
+  function filterNote(brief) {
     if (filterText.trim() === "") return ""
     var calling = function (list) {
       return list.reduce(function (n, s) {
@@ -402,7 +402,9 @@ Item {
       }, 0)
     }
     var hidden = calling(allSessions) - calling(sessions)
-    return navRows.length + " of " + navRowsFor(allSessions).length
+    var total = navRowsFor(allSessions).length
+    if (brief) return navRows.length + "/" + total + (hidden > 0 ? " " + statusMark("blocked") + hidden : "")
+    return navRows.length + " of " + total
       + (hidden > 0 ? " \u00b7 " + hidden + " hidden " + (hidden === 1 ? "needs you" : "need you") : "")
   }
 
@@ -633,7 +635,9 @@ Item {
   function agentAt(index) {
     var row = rowAt(index)
     if (!row || row.agentIndex < 0) return null
-    return (sessions[row.sessionIndex].agentList || [])[row.agentIndex] || null
+    // A binding can run between a shorter list and its rows.
+    var session = sessions[row.sessionIndex]
+    return session ? (session.agentList || [])[row.agentIndex] || null : null
   }
 
   // How loudly an agent is asking, lowest number first, matching the order the
