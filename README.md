@@ -83,8 +83,10 @@ one poll, however many monitors you have. Each keeps its own cursor and scope.
 | --- | --- |
 | `↓` / `j` | Next row |
 | `↑` / `k` | Previous row |
+| `Tab` / `Shift+Tab` | Next or previous agent that needs you: blocked first, then errors, then finished |
+| `/` | Filter the list (see below) |
 | `Enter` / `Space` | Jump to the agent, open the session, or start a stopped one |
-| `o` | Open the session under the cursor |
+| `o` | Open the session under the cursor; on a desktop-app agent, go to that agent |
 | `x` or `K` | Destroy what the row allows: kill a running session's server, delete a stopped session, or end a desktop-app agent and its sub-agents; asks first, with Cancel selected |
 | `i` | Interrupt the desktop-app agent under the cursor |
 | `w` | Why the agent under the cursor is in its state (`herdr agent explain`); press again to hide. Classic herdr agents only |
@@ -92,7 +94,7 @@ one poll, however many monitors you have. Each keeps its own cursor and scope.
 | `Ctrl` + `=` / `-` / `0` | The same, also while typing in an input line |
 | `?` | Close, then show the key sheet |
 | `r` | Refresh |
-| `Esc` | Close |
+| `Esc` | Clear the filter; without one, close |
 
 Menu only:
 
@@ -106,6 +108,23 @@ Dropdown panel only:
 | Key | Does |
 | --- | --- |
 | `p` | Pin the panel to the desktop, or unpin it |
+
+### Filtering (after `/`)
+
+Type words in any order. A row stays when every word occurs in its host, session,
+project, workspace, tab, title or status: `razer billing`, `needs you`, `stopped`.
+
+| Key | Does |
+| --- | --- |
+| `↑` / `↓`, `Tab` / `Shift+Tab` | Move in the list while you type |
+| `Enter` | Back to the list with the filter on, so every other key works on what is left |
+| `/` | Back to the line |
+| `Esc` | Clear the filter |
+
+The line says how many rows are left and how many agents that need you are hidden.
+On a small card that is short: `2/9 ▲1`. When a refresh takes the selected row out of
+the filter nothing is selected until you move, so no key can hit the row that took
+its place. Closing the menu or panel clears the filter.
 
 ### In the input line (after `n` or `a`)
 
@@ -122,6 +141,8 @@ Dropdown panel only:
 | `↑` `↓` `PgUp` `PgDn` | Scroll a long question |
 | `Enter` | Confirm the highlighted choice; it opens on Cancel, and a resting pointer never changes it |
 | `Esc` | Cancel |
+
+The mouse selects a row when it moves, not when the list moves under it.
 
 Kill is `K`, not `k`: Omarchy's shared key handler takes lowercase `k` as
 "up" before the menu sees it. `x` does the same job as `K` on every row.
