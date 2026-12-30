@@ -1,5 +1,5 @@
 ---
-status: approved
+status: draft
 issue: 48
 intent: intent/2026-12-30-48-remote-config.md
 ---
@@ -29,11 +29,11 @@ none of the file.
 3. **Copy** to a new private folder, `~/.cache/omarchy-herdr/config/<host>.XXXXXX/config.toml` (mode 700, file 600).
 4. **Edit** with `$VISUAL`, else `$EDITOR`, else `nano`, else `vi`.
 5. **No change:** "Enter looks again, q stops". An editor with its own window returns at once, so this must not end the edit.
-6. **Show** `diff -u` and ask `Save this on <host>? [y/N]`. Only `y` or `yes` goes on.
+6. **Take a snapshot** of the copy. The difference is made from it, and exactly these bytes are sent: an editor that is still open can save again meanwhile. Show `diff -u`, with control characters made visible, and ask `Save this on <host>? [y/N]`. Only `y` or `yes` goes on.
 7. **Save** with `config-write`. If herdr refuses the file, show its reasons and offer to edit again.
 8. **Say** where the backup is, and that a running herdr reads the file after `herdr server reload-config` on that host. That command is not run.
 
-The private copy is removed after a save, or when nothing was changed. In every other case it
+The private copy is removed after a confirmed save if it still equals the snapshot, or when nothing was changed. In every other case it
 stays, and its path is the last thing printed. The terminal waits for Enter before it closes.
 
 ### On the host
@@ -41,20 +41,21 @@ stays, and its path is the last thing printed. The terminal waits for Enter befo
 Both commands run on the host as `list` does, and also need `flock` there for writing.
 The file is `$HERDR_CONFIG_PATH`, else `$XDG_CONFIG_HOME/herdr/config.toml`, else `~/.config/herdr/config.toml`.
 
-**`config-read`** answers `{ok, sha, real, managed, content}`: `content` as base64, `sha` of the bytes
-or `none` without a file, `managed` as `""`, `nix` or `read-only`. It refuses more than 256 KB, a file that
+**`config-read`** answers `{ok, state, sha, real, managed, content}`: `content` as base64, `sha` of the bytes,
+`state` as one SHA-256 over what the file is (link, real path, device, inode, owner, permissions and content, or that there is none), `managed` as `""`, `nix` or `read-only`. It refuses more than 256 KB, a file that
 is not regular, a link to nothing, and text that is not UTF-8 or has control characters.
 
-**`config-write <old sha> <new sha>`**, in this order:
+**`config-receive <state> <new sha>`**, in this order. It runs only from stdin on a host, so that nobody replaces this machine's config with it by accident:
 
 1. Take the lock, once, without waiting.
 2. Find the real file. Refuse a managed, read-only or foreign-owned one.
-3. Refuse unless its sha is `<old sha>`: "the file changed on the host while you were editing".
-4. Write the candidate beside it, with the old one's permissions, or 600. Its sha must be `<new sha>`, or part of it was lost on the way.
+3. Refuse unless its state is `<state>`: "the file changed on the host while you were editing". The same bytes in another file are not the same file.
+4. Write the candidate beside it, for this user only (600). Its sha must be `<new sha>`, or part of it was lost on the way.
 5. Run `herdr config check` on the candidate. Anything but `config: ok` with exit 0 refuses it, with the reasons.
-6. Copy the old file to `config.toml.bak-<UTC time>`, never over an existing name, and compare the two.
-7. Look again: link, real path, owner, permissions and content as in steps 2 and 3.
-8. Flush the candidate to disk, and move it into place.
+6. Copy the old file to a hidden name, compare the two, and only then give the copy its name `config.toml.bak-<UTC time>`, never over an existing one. A backup with that name is always complete.
+7. Give the candidate the old permissions, and flush it to disk.
+8. Look again: the state is still `<state>`, the candidate's sha is still `<new sha>`, and no more than 12 seconds have passed since the start.
+9. Move it into place.
 
 Whatever fails, the unfinished candidate is removed. A backup made before a failure stays: it is a complete copy.
 
@@ -62,11 +63,12 @@ Whatever fails, the unfinished candidate is removed. A backup made before a fail
 
 The new file goes in front of the script on stdin, as one line `HERDR_NEW_CONFIG=<base64>`. Base64
 has no character the shell could act on, so the file cannot become a command, and it is not in the
-process list as an argument would be. If the connection breaks early, the script never reaches its last
-line and nothing runs.
+process list as an argument would be. A script cut off before
+the `esac` of its last `case` runs nothing. Cut off after that, it may have run, and no answer comes.
 
 **No answer after sending** does not mean that nothing was saved. The script then reads the host
-once more and compares: it says "saved", "not saved" or, if that fails too, "could not tell", and keeps the copy.
+once more. With the new content there it says "the new file is in place". With anything else it says that it could
+not tell and that the save may still finish, because the other side may be just before its move. It never says "not saved", names no backup it was not told of, and keeps the copy in every one of these cases.
 
 ### What is shown
 
@@ -82,6 +84,7 @@ With the demo on, `config-edit` says that it is a demo and does nothing.
 - **`scp` or `sftp`:** another program to allow on the host, and still a second connection for the check.
 - **The diff in the menu:** much new drawing for text from another machine, when a terminal has it already.
 - **The new file as an argument:** other users on the host could read it in the process list.
+- **Only the SHA-256 of the content as the check:** a link turned to another file with the same bytes would pass. Codex found this.
 - **Saving a file with issues after a second question:** O3 says never, and herdr then falls back to its defaults.
 - **Running `reload-config` after saving:** it changes a running server the user did not name. A line of text is enough.
 - **Dropping only managed files that link to the store, and trying the rest:** a read-only file is refused by name too, before any editing.
@@ -90,8 +93,8 @@ With the demo on, `config-edit` says that it is a demo and does nothing.
 
 | Risk | What limits it |
 |---|---|
-| A bug damages a host's config | Steps 1 to 8, the backup, and a test for each refusal that compares link, content and permissions |
-| An editor on the host saves between steps 7 and 8 | Not closed. The backup is the older state; the window is one compare and one move |
+| A bug damages a host's config | Steps 1 to 9, the backup, and a test for each refusal that compares link, content and permissions |
+| An editor on the host saves between steps 8 and 9 | Not closed. The backup is the older state; the window is one compare and one move |
 | The connection breaks in the middle | One move as the only change; the second read says what happened |
 | The host sends a harmful text | UTF-8 and control-character check, size limit; an editor's own features, such as modelines, are the user's setup |
 | herdr on the host is older and has no `config check` | Counts as "not accepted": nothing is saved |
@@ -110,6 +113,6 @@ user on a loopback port, with its own keys and a temporary home. No real host.
 - O5: each step made to fail, ssh ended before, during and after the write, and a killed writer. Each time a complete file, no candidate left, and the private copy there.
 - O6: the backup equals the old file; two saves in the same second give two backups; the path is printed.
 - O7: a store link, a link through a second link, and a read-only file: shown, no editor started.
-- O8: oversized, forged and non-UTF-8 answers, control characters in paths and reasons, and a search of all output for a marker placed in the config.
+- O8: oversized, forged and non-UTF-8 answers, control characters in paths and reasons, and a search for a marker from the config in the menu's JSON, logs, process arguments and stderr. The difference and the pager must show it.
 - O9: `tests/docs.cjs`.
 - O10: after the merge, on a host the owner names.
