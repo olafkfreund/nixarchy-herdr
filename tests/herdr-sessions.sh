@@ -1644,6 +1644,19 @@ check "105 with herdr nothing is missing" jq -e '.ok and (has("missing") | not)'
 : > "$FAKE_LOG"
 out=$("$script" --host h1 list)
 check "105 demo remote list" jq -e '.ok and .sessions == []' <<<"$out"
+declare -A demo
+for args in "workstation list" "devbox list" "old-server list" "h1 health" "workstation health" "devbox health" "old-server health"; do
+  # shellcheck disable=SC2086 # two words on purpose
+  demo[$args]=$("$script" --host $args)
+done
+check "105 demo host with an agent that waits" jq -e '.ok and (.sessions | length) == 1 and
+  (.sessions[0] | .running and .blocked == 1 and (.agentList | map(select(.status == "blocked" and .pane == "w1:p1")) | length) == 1)' <<<"${demo[workstation list]}"
+check "105 demo host with nothing running" jq -e '.ok and .sessions == []' <<<"${demo[devbox list]}"
+check "105 demo host that refuses" jq -e '.ok == false and .error == "old-server: ssh login refused"' <<<"${demo[old-server list]}"
+check "105 demo health, healthy" jq -e '.ok and .config == "ok"' <<<"${demo[workstation health]}"
+check "105 demo health, any other name" jq -e '.ok and .config == "ok"' <<<"${demo[h1 health]}"
+check "105 demo health, a config with issues" jq -e '.ok and .config == "issues" and .note != ""' <<<"${demo[devbox health]}"
+check "105 demo health, refused" jq -e '.ok == false and .error == "old-server: ssh login refused"' <<<"${demo[old-server health]}"
 check "105 demo ran no ssh" test ! -s "$FAKE_LOG"
 "$script" demo off >/dev/null
 
@@ -1918,7 +1931,7 @@ check "112 nothing ran for bad arguments" test ! -s "$FAKE_LOG"
 for cmd in "peek s1 w1:p1" "--host h1 peek s1 w1:p1" "app-peek t1"; do
   # shellcheck disable=SC2086 # three commands, split on purpose
   out=$("$script" $cmd)
-  check "112 demo $cmd" jq -e '.ok and (.output | contains("<b>x</b>"))' <<<"$out"
+  check "112 demo $cmd" jq -e '.ok and (.output | contains("<b>"))' <<<"$out"
 done
 check "112 demo ran nothing" test ! -s "$FAKE_LOG"
 "$script" demo off >/dev/null

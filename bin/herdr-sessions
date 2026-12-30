@@ -1141,8 +1141,21 @@ peek_answer() { # <file with the screen>
   jq -Rsc --argjson lines "$PEEK_LINES" "$PEEK_JQ" < "$1" || die "could not read that agent"
 }
 
+# Three named hosts, one of each kind the host page can show. Any other name is
+# up, with nothing running.
+demo_host() {
+  case "$HOST:$1" in
+    old-server:*) printf '{"ok":false,"error":"old-server: ssh login refused"}\n' ;;
+    workstation:list)
+      printf '%s\n' '{"ok":true,"error":"","sessions":[{"name":"api","isDefault":false,"running":true,"readable":true,"version":"0.9.5","agents":2,"working":1,"blocked":1,"idle":0,"done":0,"workspaces":1,"projects":["search-api"],"agentList":[{"title":"Move the rate limiter to Redis","status":"blocked","pane":"w1:p1","tab":"Limits","seq":21},{"title":"Load test the new endpoint","status":"working","pane":"w1:p2","tab":"Load","seq":20}],"windowAddress":""}],"running":1,"agents":2,"blocked":1,"done":0,"working":1}' ;;
+    *:list) printf '{"ok":true,"error":"","sessions":[]}\n' ;;
+    devbox:health) printf '%s\n' '{"ok":true,"version":"0.9.4","config":"issues","note":"unknown key theme.colour"}' ;;
+    *) printf '{"ok":true,"version":"0.9.5","config":"ok","note":""}\n' ;;
+  esac
+}
+
 demo_peek() {
-  printf '%s\n' '{"ok":true,"output":"I changed two files:\n  src/<b>x</b>.rs\n  src/main.rs\n\nAll 212 tests pass. Shall I open a pull request?"}'
+  printf '%s\n' '{"ok":true,"output":"Nothing reads invoice_legacy any more. The last use was a heading:\n\n  - <b>Invoices (old)</b>\n  + <b>Invoices</b>\n\nAll 212 tests pass.\n\nThe migration deletes the table and its 48,120 rows. Run it?\n  1. Yes\n  2. No, keep the table"}'
 }
 
 cmd_peek() {
@@ -1967,7 +1980,7 @@ case "${1:-list}" in
   list)
     shift || true
     if demo_on; then
-      if [[ -n $HOST ]]; then printf '{"ok":true,"error":"","sessions":[]}\n'; else demo_list; fi
+      if [[ -n $HOST ]]; then demo_host list; else demo_list; fi
     elif [[ -n $HOST ]]; then cmd_list_remote
     # Not an error: a machine with only herdr-core has no herdr sessions.
     elif ! command -v herdr >/dev/null 2>&1; then
@@ -1977,7 +1990,7 @@ case "${1:-list}" in
     shift
     [[ -z $HOST ]] || die "app commands run locally"
     if demo_on; then
-      printf '{"ok":true,"error":"","sessions":[{"kind":"app","name":"demo","host":"","spaceId":"demo","running":true,"readable":true,"stale":false,"agents":1,"blocked":0,"done":0,"working":1,"hiddenAgents":0,"agentList":[{"title":"Demo agent","status":"working","kind":null,"pane":"t1","tab":"","seq":0,"cascade":[],"cascadeKey":""}],"projects":[],"windowAddress":""}],"windowOpen":false,"machines":[],"appErrors":[],"appErrorCount":0}\n'
+      printf '{"ok":true,"error":"","sessions":[{"kind":"app","name":"website","host":"","spaceId":"demo","running":true,"readable":true,"stale":false,"agents":1,"blocked":0,"done":0,"working":1,"hiddenAgents":0,"agentList":[{"title":"Try three layouts for the start page","status":"working","kind":null,"pane":"t1","tab":"","seq":0,"cascade":[],"cascadeKey":""}],"projects":[],"windowAddress":""}],"windowOpen":false,"machines":[],"appErrors":[],"appErrorCount":0}\n'
     else cmd_app_list "${1-}"; fi ;;
   app-focus|app-prompt|app-interrupt|app-kill|app-new)
     action=${1#app-}; shift
@@ -2003,7 +2016,7 @@ case "${1:-list}" in
       printf '%s\n' '{"ok":true,"hosts":[{"name":"build-box","from":["ssh config","Tailscale"],"offline":false},{"name":"laptop","from":["Tailscale"],"offline":true}]}'
     else cmd_hosts_suggest; fi ;;
   health)
-    if demo_on; then printf '{"ok":true,"version":"0.9.5","config":"ok","note":""}\n'; else cmd_health; fi ;;
+    if demo_on; then demo_host health; else cmd_health; fi ;;
   peek) shift; if demo_on; then demo_peek; else cmd_peek "${1-}" "${2-}"; fi ;;
   app-peek)
     shift
