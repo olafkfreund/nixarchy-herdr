@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 41
 intent: intent/2026-12-30-41-safety-races.md
 ---
