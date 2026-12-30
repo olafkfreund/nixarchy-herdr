@@ -676,6 +676,20 @@ Item {
     if (row) showRow(row.sessionIndex, row.agentIndex)
   }
 
+  // To the next agent that needs you, or the previous one: blocked first, then
+  // errors, then done, each as drawn. From any other row, to the first or last.
+  function jumpCursor(direction) {
+    var stops = navRows.map(function (r, i) { return i }).filter(function (i) { return agentCalls(agentAt(i) && agentAt(i).status) > 0 })
+    if (stops.length === 0) return
+    stops.sort(function (a, b) { return agentCalls(agentAt(a).status) - agentCalls(agentAt(b).status) || a - b })
+    var at = stops.indexOf(cursor)
+    cursor = at < 0 ? stops[direction > 0 ? 0 : stops.length - 1]
+      : stops[(at + direction + stops.length) % stops.length]
+    cursorPlaced = true
+    var row = rowAt(cursor)
+    if (row) showRow(row.sessionIndex, row.agentIndex)
+  }
+
   function showRow(sessionIndex, agentIndex) {
     if (activeCard) activeCard.showRow(sessionIndex, agentIndex)
   }

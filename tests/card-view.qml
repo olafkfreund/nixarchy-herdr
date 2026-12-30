@@ -22,7 +22,14 @@ ShellRoot {
   }
   // A step runs `act`, waits for `ready`, then runs `check`.
   function add(act, ready, check) { steps.push({ act: act, ready: ready, check: check, begun: false }) }
+  // A key press can run the event loop, and with it the timer: never a step in a step.
+  property bool busy: false
   function tick() {
+    if (busy) return
+    busy = true
+    try { advance() } finally { busy = false }
+  }
+  function advance() {
     var s = steps[step]
     if (!s) return
     if (!s.begun) { s.begun = true; mark = Date.now(); if (s.act() === false) return; }
@@ -331,6 +338,21 @@ ShellRoot {
       })
       // An empty line left with Enter closes; one with a question open takes no keys.
       add(function () { input.keyClick("/"); input.keyClick(Qt.Key_Return) }, always, function () { return same(field() === null || !field().visible, true, "an empty line closes") })
+      // Tab goes to who needs you, from the list and while typing.
+      add(function () {
+        var s = sessions(upTo(12), "a"); s[2].agentList[1].status = "done"; s[9].agentList[0].status = "blocked"
+        local(s)
+      }, always, function () {
+        input.keyClick(Qt.Key_Tab); if (!same(shownPane(), "w9:p1", "Tab: the blocked one")) return false
+        input.keyClick(Qt.Key_Tab); if (!same(shownPane(), "w2:p2", "Tab: the done one")) return false
+        input.keyClick(Qt.Key_Backtab, Qt.ShiftModifier); if (!same(shownPane(), "w9:p1", "Shift+Tab: back")) return false
+        input.keyClick("/"); input.keyClick(Qt.Key_Tab)
+        return same(shownPane(), "w2:p2", "Tab while the line is open") && same(field().activeFocus, true, "which keeps the focus") && same(field().text, "", "and its text")
+      })
+      add(function () { input.keyClick(Qt.Key_Tab, Qt.ShiftModifier) }, settled, function () {
+        var r = rowOf("a9a"); if (!same(r !== null && r.y >= 0 && r.y < card.height, true, "the row jumped to is in view")) return false
+        input.keyClick(Qt.Key_Escape); return same(shownPane(), "w9:p1", "Shift+Tab as some keyboards send it")
+      })
       // o goes to the agent under the cursor, not to the first of its space.
       add(function () { local([]); apps([appAgent("t1", "One", "working"), appAgent("t2", "Two", "working")]) }, function () { return text("Two") !== null }, function () {
         model.cursorToAgent(0, 1); input.keyClick("o"); return same(shownPane(), "t2", "on the second agent")

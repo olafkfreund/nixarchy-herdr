@@ -106,7 +106,7 @@ for (const name of ['validName', 'validPane', 'run', 'openSession', 'focusAgent'
                     'settle', 'notify', 'requestExplain', 'explainStore', 'explainStartFailed',
                     'endExplainRun', 'applyExplain', 'hideExplain', 'syncExplain',
                     'parseHosts', 'hostsLoaded', 'hostsReload', 'hostReason',
-                    'agentPlace', 'filterRows', 'setFilter', 'filterNote', 'hiddenByFilter', 'agentCalls', 'statusMark']) {
+                    'agentPlace', 'filterRows', 'setFilter', 'filterNote', 'hiddenByFilter', 'agentCalls', 'statusMark', 'jumpCursor']) {
   const match = fnSource(name);
   assert.ok(match, `Missing function: ${name}`);
   vm.runInContext(match[0], context);
@@ -1643,3 +1643,29 @@ console.log('PASS: the error line order, no destroy button on app rows, the i ke
   context.setFilter('');
 }
 console.log('PASS: the filter leaves matching rows, and no key acts on another one');
+
+// #44: Tab. Blocked, then errors, then done, each in the order drawn; around and around.
+{
+  fresh();
+  const load = (...statuses) => {
+    context.setFilter('');
+    context.localSessions = statuses.map((list, i) => ({ name: 's' + i, running: true,
+      agentList: list.map((status, j) => ({ pane: `w${i}:p${j}`, title: status, status })) }));
+    context.rebuild(); context.cursorPlaced = true;
+  };
+  const at = () => { const a = context.agentAt(context.cursor); return a ? a.pane : ''; };
+  const walk = (dir, n) => Array.from({ length: n }, () => { context.jumpCursor(dir); return at(); });
+  const mixed = [['done', 'idle', 'blocked'], [], ['error', 'working', 'done'], ['blocked']];
+  const order = ['w0:p2', 'w3:p0', 'w2:p0', 'w0:p0', 'w2:p2'];
+  load(...mixed); context.cursor = 1;
+  assert.deepEqual(walk(1, 6), [...order, order[0]], 'forward, and around');
+  load(...mixed); context.cursor = 1;
+  assert.deepEqual(walk(-1, 6), [...order.slice().reverse(), order[4]], 'back, and around');
+  load(...mixed); context.cursor = -1; assert.deepEqual(walk(1, 1), ['w0:p2'], 'from no row');
+  load(['idle', 'done']); context.cursor = 0; assert.deepEqual(walk(1, 2), ['w0:p1', 'w0:p1'], 'only one');
+  load(['idle', 'working']); context.cursor = 1; assert.deepEqual(walk(1, 1), ['w0:p1'], 'none: it stays');
+  load(); context.cursor = -1; context.jumpCursor(1); assert.equal(context.cursor, -1);
+  load(...mixed); context.setFilter('s2'); assert.deepEqual(walk(1, 3), ['w2:p0', 'w2:p2', 'w2:p0'], 'only what the filter shows');
+  context.setFilter('');
+}
+console.log('PASS: Tab visits who needs you, blocked first');

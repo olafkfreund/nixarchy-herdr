@@ -192,6 +192,7 @@ PanelKeyCatcher {
     else panel.close()
   }
   onMoveRequested: function(dx, dy) { if (dy !== 0) panel.moveCursor(dy) }
+  onTabRequested: function (direction) { panel.jumpCursor(direction) }
   // Only activateRequested, never returnRequested as well: Enter fires
   // both, and a handler on each runs the action twice.
   onActivateRequested: panel.activateCursor()
@@ -366,6 +367,8 @@ PanelKeyCatcher {
           else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) card.leaveFilter()
           else if (event.key === Qt.Key_Down) panel.moveCursor(1)
           else if (event.key === Qt.Key_Up) panel.moveCursor(-1)
+          else if (event.key === Qt.Key_Backtab || event.key === Qt.Key_Tab)
+            panel.jumpCursor(event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) ? -1 : 1)
           else event.accepted = false
         }
       }

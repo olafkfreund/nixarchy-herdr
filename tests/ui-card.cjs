@@ -73,7 +73,7 @@ assert.equal(st(0, 100, 10, 20, 0, 50), 0, 'content shorter than the view');
 assert.ok(!/Qt\.darker\(/.test(source), 'no Qt.darker');
 assert.ok(!/\b(column|columnOpen|columnRow|columnDestroy|lastColumnFor|moveColumn|cycleColumn|clampColumn|cursorInBody)\b/.test(
   source.replace(/\/\/.*$/gm, '').replace(/agentColumn/g, '')), 'no U5 symbols');
-assert.ok(!/onTabRequested/.test(source));
+assert.match(source, /onTabRequested: function \(direction\) \{ panel\.jumpCursor\(direction\) \}/);
 assert.ok(!/^  Keys\.onPressed/m.test(source), 'no Keys.onPressed on the catcher');
 assert.ok(/Accessible\.focused: panel\.cursorOnAgent\(/.test(source));
 assert.ok(/Accessible\.focused: panel\.cursorOnSession\(row\.index\) && !panel\.agentAt/.test(source));
