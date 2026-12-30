@@ -29,15 +29,12 @@ ShellRoot {
 
   FileView { id: callLog; path: shell.dir + "/calls"; blockLoading: true; printErrors: false
              watchChanges: true; onFileChanged: reload() }
-  Process { id: writer }
+  // Blocking, so a change can land while the store's own read is still out.
+  FileView { id: writer; path: shell.hostsPath; blockWrites: true; atomicWrites: false; preload: false; printErrors: false }
 
   function calls(want) {
     try { return callLog.text().split("\n").filter(function (l) { return l.indexOf(want) === 0 }).length }
     catch (e) { return 0 }
-  }
-  function write(text) {
-    writer.command = ["sh", "-c", "printf '%s' \"$1\" > \"$2\"", "sh", text, hostsPath]
-    writer.running = true
   }
   function fail(message) {
     console.error("FAIL: " + message + " (phase " + phase + ", hosts=" + HerdrStore.hostNames
@@ -67,15 +64,21 @@ ShellRoot {
       if (HerdrStore.hostNames.length > 0) return fail("there is no file yet")
       if (menu.errorLine() !== "") return fail("no file is not a mistake: " + menu.errorLine())
       listsBefore = calls("list")
-      write('{"hosts":["razer"]}')
+      writer.setText('{"hosts":["razer","bad name"]}')
       next()
     } else if (phase === 2) {
       if (calls("--host razer list") > 0) {
         if (calls("list") - listsBefore > 2) return fail("the host was asked later than the second poll")
-        console.log("PASS: a late herdr.json is read, and its host asked, within two polls")
-        // A change that lands while a read is out is read as well.
+        if (menu.errorLine() !== "herdr.json: 1 host name not accepted") return fail("the bad name is not reported: " + menu.errorLine())
+        if (bar.errorLine() !== "") return fail("the bar must not speak of the file: " + bar.errorLine())
+        console.log("PASS: a late herdr.json is read, and its good host asked, within two polls")
+        // A change that lands while a read is out is queued, and read after it.
+        if (HerdrStore.hostsReading) return
         HerdrStore.hostsReload()
-        write('{"hosts":["razer","lab"]}')
+        writer.setText('{"hosts":["razer","lab"]}')
+        if (!HerdrStore.hostsReading) return fail("the read ended before the change")
+        HerdrStore.hostsReload()
+        if (!HerdrStore.hostsReadAgain) return fail("a change during a read was not queued")
         next()
       } else if (waited > 8000) fail("the late file was never used")
     } else if (phase === 3) {

@@ -334,8 +334,11 @@ Singleton {
   // The script names the host in what it says; anything else gets the name here.
   function hostReason(host, data, code) {
     var said = data && data.ok === false && typeof data.error === "string" ? data.error : ""
-    if (said !== "")
-      return said.indexOf(host) === 0 || said.slice(-host.length - 1) === " " + host ? said : host + ": " + said
+    if (said !== "") {
+      var names = said === "unexpected output from " + host
+        || [": ", " timed out", " is unreachable", " answered with"].some(function (s) { return said.indexOf(host + s) === 0 })
+      return names ? said : host + ": " + said
+    }
     return code > 0 ? host + ": herdr-sessions exited with code " + code : "unexpected output from " + host
   }
 
@@ -614,7 +617,8 @@ Singleton {
     var parsed = parseHosts(text === null ? "" : text)
     hostsFileError = parsed.error
     applyHosts(parsed.hosts)
-    if (hostsReadAgain) { hostsReadAgain = false; hostsReload() }
+    // Not from here: the FileView ignores a reload() made in its own handler.
+    if (hostsReadAgain) { hostsReadAgain = false; Qt.callLater(hostsReload) }
   }
 
   // The host list, watched so an edit applies without a restart. A missing or
@@ -642,7 +646,9 @@ Singleton {
     if (!Array.isArray(list)) return { hosts: [], error: "herdr.json: hosts must be a list" }
     var out = [], bad = 0
     for (var i = 0; i < list.length; i++) {
-      if (typeof list[i] !== "string" || !/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(list[i])) bad++
+      // A name every object has ("constructor") would read as recorded state.
+      if (typeof list[i] !== "string" || !/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(list[i])
+          || ({})[list[i]] !== undefined) bad++
       else if (out.indexOf(list[i]) < 0) out.push(list[i])
     }
     return { hosts: out, error: bad === 0 ? ""

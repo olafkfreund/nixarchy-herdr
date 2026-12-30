@@ -847,8 +847,8 @@ Item {
   // tooltip is where that gets spelled out, and where a herd that wants
   // something says so before the panel is even open.
   // One line under the title, most specific first: what you just pressed, then
-  // the list failing, then the desktop app failing, then the hosts, then what
-  // was left out.
+  // the list failing, then the desktop app failing, then what was left out,
+  // then the hosts.
   function hostProblems() {
     if (!remote) return ""
     var parts = hostsFileError !== "" ? [hostsFileError] : []
@@ -863,8 +863,8 @@ Item {
     if (appError !== "") return appError
     if (!reachable) return "Could not reach herdr."
     var hosts = hostProblems()
-    if (hosts !== "") return hosts
-    return hiddenSessions > 0 ? hiddenSessions + " sessions not shown" : ""
+    if (hiddenSessions === 0) return hosts
+    return hiddenSessions + " sessions not shown" + (hosts !== "" ? "; " + hosts : "")
   }
 
   function appConfigLine() {
@@ -933,7 +933,8 @@ Item {
     // A file that isn't there yet can't be watched; each poll looks again.
     textMissing = text === null
     if (text !== null) applyTextScale(text)
-    if (textReadAgain) { textReadAgain = false; textReading = true; textFile.reload() }
+    // Not from here: the FileView ignores a reload() made in its own handler.
+    if (textReadAgain) { textReadAgain = false; Qt.callLater(textFileChanged) }
   }
 
   function applyTextScale(text) {

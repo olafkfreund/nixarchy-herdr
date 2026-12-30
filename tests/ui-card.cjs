@@ -99,7 +99,7 @@ assert.match(configBox[0], /textFormat: Text\.PlainText/);
 assert.match(configBox[0], /color: panel\.urgent/);
 assert.match(configBox[0], /Accessible\.name: text/);
 const staleBox = source.match(/id: staleBox[^]*?\n    \}\n/);
-assert.match(staleBox[0], /wrapMode: Text\.Wrap\s+maximumLineCount: 3\s+elide: Text\.ElideRight/, 'the error line wraps to three lines');
+assert.match(staleBox[0], /wrapMode: panel\.remote \? Text\.Wrap : Text\.NoWrap\s+maximumLineCount: panel\.remote \? 3 : 1\s+elide: Text\.ElideRight/, 'the error line wraps in the menu only');
 assert.doesNotMatch(configBox[0], /errorLine/, 'not tied to the shared error line');
 assert.match(source, /if \(configBox\.visible\) \{ count \+= 1; height \+= configBox\.height \}/);
 assert.ok(source.indexOf('id: staleBox') < source.indexOf('id: configBox') &&

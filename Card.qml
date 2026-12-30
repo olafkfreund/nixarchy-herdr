@@ -276,8 +276,8 @@ PanelKeyCatcher {
         width: parent.width
         text: panel.errorLine()
         textFormat: Text.PlainText
-        wrapMode: Text.Wrap
-        maximumLineCount: 3
+        wrapMode: panel.remote ? Text.Wrap : Text.NoWrap
+        maximumLineCount: panel.remote ? 3 : 1
         elide: Text.ElideRight
         font.family: panel.fontFamily
         font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)

@@ -529,6 +529,8 @@ console.log('PASS: applyHosts prunes what left');
   assert.equal(context.errorLine(), 'b: herdr-sessions exited with code 1');
   poll('b', '{"ok":false,"error":"b: name not found"}', 1);
   assert.equal(context.errorLine(), 'b: name not found', 'its own reason is kept');
+  poll('b', '{"ok":false,"error":"busy box"}');
+  assert.equal(context.errorLine(), 'b: busy box', 'sharing a first letter is not naming the host');
   poll('b', 'garbage');
   assert.equal(context.errorLine(), 'unexpected output from b');
   poll('b', '{"ok":true,"sessions":{}}');
@@ -545,6 +547,7 @@ console.log('PASS: a failed host says why, and stops saying it');
 {
   fresh();
   let reloads = 0;
+  context.Qt = { callLater: (f) => f() };
   context.hostsFile = { reload() { reloads++; } };
   Object.assign(context, { remote: true, opened: true, hostNames: [], hostError: {}, hostState: {}, hostSessions: {},
                            hostsMissing: false, hostsReading: true, hostsReadAgain: false, actionError: '',
@@ -1035,6 +1038,8 @@ console.log('PASS: a done-only list polls every 20 s');
   context.hostsFileError = 'herdr.json: 1 host name not accepted';
   set({}); assert.equal(context.errorLine(), 'herdr.json: 1 host name not accepted; b: ssh login refused; c timed out');
   set({ appError: 'app' }); assert.equal(context.errorLine(), 'app');
+  set({ hiddenSessions: 2 });
+  assert.match(context.errorLine(), /^2 sessions not shown; herdr\.json: 1 host/, 'hosts never hide the notice');
   context.remote = false;
   set({}); assert.equal(context.errorLine(), '', 'the bar says nothing about hosts');
   context.remote = remoteBefore; context.hostNames = []; context.hostError = {}; context.hostsFileError = '';

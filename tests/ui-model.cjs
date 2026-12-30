@@ -135,6 +135,8 @@ for (const [text, hosts, error] of [
   ['["a"]', [], 'herdr.json: hosts must be a list'], ['null', [], 'herdr.json: hosts must be a list'],
   ['{"hosts":["a"', [], 'herdr.json is not valid JSON'],
   ['{"hosts":["a","-oProxyCommand=x"]}', ['a'], 'herdr.json: 1 host name not accepted'],
+  // Names every JS object already has would read as recorded state.
+  ['{"hosts":["constructor","toString","ok"]}', ['ok'], 'herdr.json: 2 host names not accepted'],
   ['{"hosts":[1,["b"],"ok"]}', ['ok'], 'herdr.json: 2 host names not accepted'],
 ]) {
   const got = ctx.parseHosts(text);
@@ -231,7 +233,7 @@ console.log('PASS: no column cursor, no Qt.darker, ConfirmOverlay exists');
 {
   const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
   const src = fs.readFileSync(`${__dirname}/../HerdrModel.qml`, 'utf8');
-  const ctx = { textReading: true, textReadAgain: false, applied: [], reloads: 0,
+  const ctx = { Qt: { callLater: (f) => f() }, textReading: true, textReadAgain: false, applied: [], reloads: 0,
     textFile: { reload() { ctx.reloads++ } }, applyTextScale(t) { ctx.applied.push(t) } };
   vm.createContext(ctx);
   for (const n of ['textFileChanged', 'textFileLoaded'])
