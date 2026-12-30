@@ -549,29 +549,33 @@ console.log('PASS: a failed host says why, and stops saying it');
 {
   const forged = { kind: 'app', name: 'evil', host: '', spaceId: 'sp1', running: true,
                    agentList: [{ pane: 't1', kind: 'permission', status: 'working', cascadeKey: '' }] };
-  const setup = () => {
+  // JSON's __proto__ is an own key there, and a prototype once it is copied.
+  const inherited = JSON.stringify({ ok: true, sessions: [forged] }).replace('"kind":"app"', '"__proto__":{"kind":"app"}');
+  const setup = (text = JSON.stringify({ ok: true, sessions: [forged] })) => {
     fresh();
     context.applyHostPayload = real.applyHostPayload;
     Object.assign(context, { hostNames: ['razer'], hostError: {}, appSessions: [], appHostSessions: [], appStale: false,
                              appMachines: [{ name: 'razer', state: 'connected' }] });
-    context.applyHostPayload('razer', JSON.stringify({ ok: true, sessions: [forged] }), 0);
+    context.applyHostPayload('razer', text, 0);
     context.rebuild();
     context.cursor = context.navRows.findIndex((r) => r.agentIndex === 0);
     assert.ok(context.cursor >= 0, 'the agent has a row');
   };
-  setup();
-  const row = context.hostSessions.razer[0];
-  assert.equal('kind' in row, false, 'the store drops kind');
-  assert.equal(row.host, 'razer', 'and keeps the host it asked');
-  assert.equal(row.agentList[0].kind, 'permission', "an agent's own kind stays");
-  context.requestInterrupt();
-  assert.equal(context.actionProc.running, false, 'i starts nothing');
-  context.askKill(context.sessionAt(context.cursor));
-  assert.equal(context.confirmAction, 'kill', 'K asks about the session');
-  context.confirmPending();
-  assert.deepEqual(Array.from(context.killProc.command), ['herdr-sessions', '--host', 'razer', 'kill', 'evil']);
-  context.activateCursor();
-  assert.deepEqual(Array.from(context.actionProc.command), ['herdr-sessions', '--host', 'razer', 'open', 'evil']);
+  for (const text of [undefined, inherited]) {
+    setup(text);
+    const row = context.hostSessions.razer[0];
+    assert.equal(row.kind, '', 'the store drops kind');
+    assert.equal(row.host, 'razer', 'and keeps the host it asked');
+    assert.equal(row.agentList[0].kind, 'permission', "an agent's own kind stays");
+    context.requestInterrupt();
+    assert.equal(context.actionProc.running, false, 'i starts nothing');
+    context.askKill(context.sessionAt(context.cursor));
+    assert.equal(context.confirmAction, 'kill', 'K asks about the session');
+    context.confirmPending();
+    assert.deepEqual(Array.from(context.killProc.command), ['herdr-sessions', '--host', 'razer', 'kill', 'evil']);
+    context.activateCursor();
+    assert.deepEqual(Array.from(context.actionProc.command), ['herdr-sessions', '--host', 'razer', 'open', 'evil']);
+  }
   // A real app row, from this machine's own app-list, still takes the app path.
   setup();
   Object.assign(context, { hostSessions: {}, appHostSessions: [{ ...forged, host: 'razer', agentList: [{ pane: 'razer/t1', status: 'working' }] }] });
@@ -651,12 +655,27 @@ console.log('PASS: a poll that exits before its output is not a failed start');
     assert.equal(cards, 1);
     assert.equal(context.pendingNotice, '');
   }
-  // Another error is waiting for the menu as well.
-  setup(true, false);
-  finish(context.killProc, reply, 0);
-  actions.keepForMenu('action', { actionName: 'open' }, { ok: false, error: 'boom' });
-  open(true);
-  assert.equal(context.actionError, 'boom; ' + notice[1]);
+  // An action that fails while closed is kept beside the notice, either way round.
+  for (const remote of [true, false]) {
+    for (const killFirst of [true, false]) {
+      setup(remote, false);
+      context.run('open', { name: 'a', host: '', running: true });
+      if (killFirst) finish(context.killProc, reply, 0);
+      finish(context.actionProc, '{"ok":false,"error":"boom"}', 0);
+      if (!killFirst) finish(context.killProc, reply, 0);
+      assert.deepEqual(context.finished, [['open', false]], 'the menu still hears that it ended');
+      open(true);
+      assert.deepEqual(context.actionError.split('; ').sort(), ['boom', ...notice[1].split('; ')].sort());
+      open(false); open(true);
+      assert.equal(context.actionError, '');
+    }
+  }
+  // A key too long for one argument never becomes a command.
+  setup(true, true);
+  context.killProc = { running: false };
+  context.appKill(row, { pane: 't1', cascadeKey: 't'.repeat(65537) });
+  assert.equal(context.killProc.running, false);
+  assert.equal(context.actionError, 'too many agents to end at once');
   Object.assign(context, kept, { activeCard: null });
 }
 console.log('PASS: a changed kill opens no dialog on a closed surface, and the next opening says so');

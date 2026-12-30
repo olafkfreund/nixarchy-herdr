@@ -220,21 +220,23 @@ Item {
 
 
   readonly property string changedNotice: "the agents to end changed; press the key again"
-  // A bar panel's notice for its next opening; the menu's is in HerdrActions,
-  // because the menu can be unloaded before it opens again.
+  // What failed while a bar panel was closed, for its next opening; the menu's
+  // is in HerdrActions, because the menu can be unloaded before that.
   property string pendingNotice: ""
 
   function onResult(kind, meta, result) {
     var action = kind === "kill" ? "kill" : meta.actionName
+    var changed = kind === "kill" && result.changed && meta.session && meta.agent
+    // Nobody sees an error or a dialog on a closed surface: keep it for the next opening.
+    if (!opened && !result.ok) {
+      if (remote) HerdrActions.keepForMenu(kind, meta, result)
+      else pendingNotice = (pendingNotice ? pendingNotice + "; " : "") + (changed ? changedNotice : result.error)
+      if (kind === "action") actionFinished(action, false)
+      HerdrStore.settle()
+      return
+    }
     // The cascade moved since it was shown: ask again with the new one.
-    if (kind === "kill" && result.changed && meta.session && meta.agent) {
-      // Not on a closed surface: the dialog would wait there unseen.
-      if (!opened) {
-        if (remote) HerdrActions.keepForMenu(kind, meta, result)
-        else pendingNotice = changedNotice
-        HerdrStore.settle()
-        return
-      }
+    if (changed) {
       confirmTarget = meta.session
       confirmAgent = Object.assign({}, meta.agent,
         { cascade: result.cascade, cascadeKey: result.cascadeKey })
@@ -1117,6 +1119,8 @@ Item {
 
   function appKill(session, agent) {
     if (appRowNotLive(session)) return
+    // CASCADE_KEY_CAP in the script, which could not even start with a longer one.
+    if (String(agent.cascadeKey || "").length > 65536) { actionError = "too many agents to end at once"; return }
     appLaunch(["app-kill", agent.pane, String(agent.cascadeKey || "")], "kill", false,
               sessionKey(session), true, { session: session, agent: agent })
   }

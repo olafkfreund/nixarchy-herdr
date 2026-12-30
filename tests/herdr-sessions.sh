@@ -1721,12 +1721,12 @@ done
 exec "$FAKE_REAL_TIMEOUT" "${args[@]}"
 FAKE
 chmod +x "$tmp/short/timeout"
-prompt_run() { # <name> <limit> <script arguments...>
+prompt_run() { # <name> <limit> <script arguments...>; 20 s at most, whatever hangs
   local name=$1 limit=$2
   shift 2
   : > "$tmp/p-$name.log"
   PATH="$tmp/short:$PATH" FAKE_LOG="$tmp/p-$name.log" FAKE_LIMIT=$limit FAKE_IGNORE_TERM=1 FAKE_PROMPT_SLEEP=90 \
-    "$script" "$@" < <(printf hi) > "$tmp/p-$name.out" 2>/dev/null &
+    "$FAKE_REAL_TIMEOUT" -k 1 20 "$script" "$@" < <(printf hi) > "$tmp/p-$name.out" 2>/dev/null &
   bg+=($!)
 }
 prompt_pid() { awk '$1 == "prompt-pid" { print $2; exit }' "$tmp/p-$1.log"; }
