@@ -214,6 +214,12 @@ Revert the merge commit. No stored data or file format changes.
 
 ## Deviations
 
+- Step 1: the store sets `kind` to an empty string instead of deleting it. A row
+  with a `__proto__` key would otherwise still get one.
+- Step 2: any failure that arrives on a closed surface waits for its next opening,
+  not only the "changed" reply. Before, opening cleared it unseen.
+- Step 4: `HerdrModel.appKill` refuses a key over 64 KB as well, because Linux
+  would not start the script with one over 128 KB.
 - Step 4, a limit found while coding: the shell's `ConfirmDialog` grows with its
   text and does not scroll. The question names every sub-agent, but a very long
   list can run off a small card. A wide tree could already do this before. Left
@@ -242,6 +248,9 @@ Revert the merge commit. No stored data or file format changes.
 - O4: `node tests/session-actions.cjs` and `bash tests/unload.sh`, case 8 → pass
 - O5: `bash tests/herdr-sessions.sh`, case 110 → pass
 - O6: `bash tests/herdr-sessions.sh`, case 111 → pass
+- 1 red: `node tests/session-actions.cjs` → "the store drops an inherited kind"
+- 1: `node tests/session-actions.cjs` → exit 0 at fe9456a
+- 5: all suites again at fe9456a → 375 script cases ok, 8 node suites and 6 QML harnesses exit 0, shellcheck clean
 
 ## Review triage
 
@@ -256,3 +265,16 @@ F3, and confirmed the rest by reading the code.
 - codex r1 F4 the cancel test could pass with cancelling broken => fixed (plan/2026-12-30-41-safety-races.md)
 - codex r1 F5 the large test snapshot would not fit in an environment string, and a large given key had the wrong message => fixed (plan/2026-12-30-41-safety-races.md)
 - codex r1 F6 the store's own check and `validPane` were not tested directly => fixed (plan/2026-12-30-41-safety-races.md)
+
+Both reviewed the diff at 545167d on 2026-12-30. Codex (model not reported): NOT
+READY. agy (model not reported): READY; it could run no commands and read the
+files only. The manager confirmed codex-diff F1 in Quickshell itself and the
+rest by reading the code. Nobody has reviewed the fixes.
+
+- codex-diff r1: 4 findings
+- codex-diff r1 F1 a remote row with a `__proto__` key still counts as a desktop-app row => fixed (fe9456a)
+- codex-diff r1 F2 an action error that arrives while closed is lost beside the notice => fixed (fe9456a)
+- codex-diff r1 F3 a key over 128 KB stops the script from starting, so its message never shows => fixed (fe9456a)
+- codex-diff r1 F4 the prompt test runs have no watchdog of their own => fixed (fe9456a)
+- agy-diff r1: 1 finding
+- agy-diff r1 F1 the prompt test runs have no watchdog of their own => fixed (fe9456a)
