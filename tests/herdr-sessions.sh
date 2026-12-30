@@ -166,6 +166,8 @@ case "$1 $2" in
     if [[ -n ${FAKE_HC_SNAPSHOT_BYTES-} ]]; then
       head -c "$FAKE_HC_SNAPSHOT_BYTES" /dev/zero | tr '\0' x
       printf '\n'
+    # A file, for one too large for the environment.
+    elif [[ -n ${FAKE_HC_SNAPSHOT_FILE-} ]]; then cat "$FAKE_HC_SNAPSHOT_FILE"
     else printf '%s\n' "$FAKE_HC_SNAPSHOT"; fi
     if [[ -n ${FAKE_HC_SLEEP_AFTER_SNAPSHOT-} ]]; then
       exec -a "$FAKE_HC_SLEEP_MARKER" sleep "$FAKE_HC_SLEEP_AFTER_SNAPSHOT"
@@ -1759,5 +1761,52 @@ wait "$local_pid" "$remote_pid" 2>/dev/null || true
 check "110 limit reached: the answer is a timeout" jq -e '.ok and .status == "timeout"' "$tmp/p-local.out"
 check "110 limit reached on the host: the answer is a timeout" jq -e '.ok and .status == "timeout"' "$tmp/p-remote.out"
 stop_bg
+
+# Case 111: a kill names everyone who ends with the agent, at any depth.
+chain() { # <agents> [last one's child]: t1 > t2 > ... , each ending with the one above
+  jq -nc --argjson n "$1" --arg loop "${2-}" '{seq:1, terminals: [range(1; $n + 1) | {address: "t\(.)", state: "live",
+    status: {state: "working", kind: null}, parent: (if . == 1 then (if $loop == "" then null else $loop end) else "t\(. - 1)" end),
+    die_with_parent: true, labels: {"herdr.space": "sp"}, title: "agent \(.)", argv: [], status_ms: 1}]}'
+}
+no_kill() { ! grep -qxF 'hc-call kill' "$FAKE_LOG"; }
+reset
+FAKE_HC_SNAPSHOT=$(chain 21)
+out=$("$script" app-list)
+key=$(jq -r '[.sessions[].agentList[] | select(.pane == "t1")][0].cascadeKey' <<<"$out")
+check "111 the list still stops at 16" test "$(tr , '\n' <<<"$key" | wc -l)" = 16
+out=$("$script" app-kill t1 "$key")
+check "111 a deeper tree asks again, naming all 20" jq -e '
+  .ok == false and .changed and (.cascade | map(.title) | sort) == ([range(2; 22) | "agent \(.)"] | sort)' <<<"$out"
+check "111 nothing was ended before that" no_kill
+out=$("$script" app-kill t1 "$(jq -r .cascadeKey <<<"$out")")
+check "111 the complete key ends it" jq -e '.ok == true' <<<"$out"
+check "111 the kill reached hc" grep -qxF 'hc-call kill' "$FAKE_LOG"
+
+reset
+FAKE_HC_SNAPSHOT=$(chain 3 t3)
+began=$EPOCHREALTIME
+out=$("$script" app-kill t1 '')
+check "111 a loop ends, and names the other two" jq -e '.changed and .cascadeKey == "t2,t3"' <<<"$out"
+check "111 a loop is quick" awk -v a="$began" -v b="$EPOCHREALTIME" 'BEGIN { exit !(b - a < 2) }'
+check "111 a loop: nothing ended" no_kill
+
+reset
+FAKE_HC_SNAPSHOT=$(chain 500)
+began=$EPOCHREALTIME
+out=$("$script" app-kill t1 '')
+check "111 a chain of 500 names all 499" jq -e '.changed and (.cascade | length) == 499' <<<"$out"
+check "111 a chain of 500 is quick" awk -v a="$began" -v b="$EPOCHREALTIME" 'BEGIN { exit !(b - a < 5) }'
+
+reset
+export FAKE_HC_SNAPSHOT_FILE="$tmp/wide.json"
+jq -nc '{seq:1, terminals: [range(2501) | {address: "a-machine-with-a-long-name/t\(.)", state: "live",
+  status: {state: "working", kind: null}, parent: (if . == 0 then null else "t0" end), die_with_parent: true,
+  labels: {"herdr.space": "sp"}, title: "a", argv: [], status_ms: 1}]}' > "$FAKE_HC_SNAPSHOT_FILE"
+out=$("$script" app-kill a-machine-with-a-long-name/t0 '')
+check "111 too many to name" error_is "too many agents to end at once"
+out=$("$script" app-kill a-machine-with-a-long-name/t0 "$(jq -nr '[range(9500) | "t\(1000 + .)"] | join(",")')")
+check "111 a key too long to take" error_is "too many agents to end at once"
+check "111 too many: nothing ended" no_kill
+unset FAKE_HC_SNAPSHOT_FILE
 
 exit "$failed"

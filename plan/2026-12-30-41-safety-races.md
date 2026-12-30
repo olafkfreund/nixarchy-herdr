@@ -214,7 +214,10 @@ Revert the merge commit. No stored data or file format changes.
 
 ## Deviations
 
-None yet.
+- Step 4, a limit found while coding: the shell's `ConfirmDialog` grows with its
+  text and does not scroll. The question names every sub-agent, but a very long
+  list can run off a small card. A wide tree could already do this before. Left
+  to #43, which changes this dialog.
 
 ## Evidence
 
@@ -227,6 +230,8 @@ None yet.
 - 2: `node tests/session-actions.cjs`, `bash tests/unload.sh` and `bash tests/shared-store.sh` → exit 0
 - 3 red: `bash tests/herdr-sessions.sh`, case 110 with the old script → 4 of 6 FAIL, herdr still running past each deadline
 - 3: `bash tests/herdr-sessions.sh`, case 110 → 6 ok
+- 4 red: `bash tests/herdr-sessions.sh`, case 111 with the script of step 3 → 6 of 13 FAIL, "nothing was ended before that" among them
+- 4: `bash tests/herdr-sessions.sh`, case 111 → 13 ok
 
 ## Review triage
 

@@ -350,6 +350,15 @@ app_merge_jq=$(cat <<'JQ'
     elif machine == "" then .parent else "\(machine)/\(.parent)" end;
   def descend($children; $depth): if $depth == 0 then empty
     else ($children[.address] // [])[] | ., descend($children; $depth - 1) end;
+  # Everyone who ends with this agent, at any depth: `out` is both the answer
+  # and the queue, and `seen` ends a loop. Too slow to run for every agent.
+  def descendants($children):
+    {out: [.], seen: {(.address): true}, at: 0}
+    | until(.at >= (.out | length);
+        .out[.at].address as $addr | .at += 1
+        | reduce ($children[$addr] // [])[] as $c (.;
+            if .seen[$c.address] then . else .seen[$c.address] = true | .out += [$c] end))
+    | .out[1:][];
   def lineage($byaddr):
     reduce range(16) as $hop ([.];
       if .[-1].parentAddr == null or $byaddr[.[-1].parentAddr] == null or
@@ -370,8 +379,9 @@ app_merge_jq=$(cat <<'JQ'
       | . + {spaceId: ($src.labels["herdr.space"] // "_background"),
              spaceWhere: ($src.labels.where // "")})) as $withSpace
   | [$withSpace[] | select(.liveness == "live" and .state != null)
+    | select($targetAddr == "" or .address == $targetAddr)
     | . as $agent
-    | ([descend($children; 16) | select(.address != $agent.address) | {address, title}]
+    | ([if $targetAddr == "" then descend($children; 16) else descendants($children) end | select(.address != $agent.address) | {address, title}]
         | unique_by(.address)) as $cascade
     | . + {cascade: $cascade, cascadeKey: ($cascade | map(.address) | join(","))}
     | . + {displayStatus:
@@ -383,8 +393,7 @@ app_merge_jq=$(cat <<'JQ'
            elif .status.state == "done" and $attention[.address].word == "done" and
                 $attention[.address].seen == true then "idle"
            else .status.state end
-         else .status.state end)}]
-  | if $targetAddr == "" then . else map(select(.address == $targetAddr)) end as $agents
+         else .status.state end)}] as $agents
   | ($agents | group_by([.machine, .spaceId]) | map(
       . as $group | ($group[0]) as $first
       | ($group | sort_by(.address) | .[0:$agentCap] | map(
@@ -1484,8 +1493,10 @@ app_start_window() {
   die "could not open herdr-app"
 }
 
+# Goes back and forth as one argument, which Linux limits to 128 KiB.
+CASCADE_KEY_CAP=65536
+
 valid_cascade_key() {
-  ! over_byte_cap "$1" 65536 || return 1
   [[ -z $1 ]] && return 0
   [[ $1 != ,* && $1 != *, && $1 != *,,* ]] || return 1
   local addr
@@ -1577,6 +1588,7 @@ cmd_app_kill() {
   local addr=${1-} key=${2-} fresh cascade current
   [[ $# == 2 ]] || die "kill needs an address and cascade key"
   valid_hc_address "$addr" || die "not an hc address"
+  over_byte_cap "$key" "$CASCADE_KEY_CAP" && die "too many agents to end at once"
   valid_cascade_key "$key" || die "not a cascade key"
   fresh=$(cmd_app_list --remote "$addr")
   [[ $(printf '%s' "$fresh" | jq -r '.ok') == true ]] || die "could not read herdr-core"
@@ -1584,6 +1596,9 @@ cmd_app_kill() {
     '[.sessions[].agentList[] | select(.pane == $addr) | .cascade][0] // empty')
   [[ -n $cascade ]] || die "could not find that agent"
   current=$(printf '%s' "$cascade" | jq -r 'map(.address) | join(",")')
+  over_byte_cap "$current" "$CASCADE_KEY_CAP" && die "too many agents to end at once"
+  # The list on screen stops at 16 levels and this one does not, so a deeper
+  # tree is asked about once more, with everyone named.
   if [[ $key != "$current" ]]; then
     printf '%s' "$cascade" | jq -c --arg key "$current" \
       '{ok:false, changed:true, cascade:., cascadeKey:$key}'
