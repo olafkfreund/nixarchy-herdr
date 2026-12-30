@@ -17,6 +17,8 @@
 #                 start a session that does not exist yet, opened in dir
 #   prompt <name> <pane>
 #                 send stdin to that agent, wait for it, print what it shows
+#   hosts-add <h>, hosts-remove <h>
+#                 change the list of other machines in herdr.json
 #   --host <h> <command>
 #                 run any of the above against another machine over ssh
 #   demo on|off   invented sessions instead of yours, for screenshots
@@ -79,7 +81,7 @@ LIST_BUDGET=6
 SNAPSHOT_JOBS=4
 PROC=${HERDR_TEST_PROC:-/proc}
 
-RUN_DIR="" ; JOB_PIDS=()
+RUN_DIR="" ; JOB_PIDS=() ; HOSTS_NEW=""
 run_dir_init() {               # idempotent; called by cmd_list and cmd_list_remote
   [[ -n $RUN_DIR ]] && return 0
   local base=${XDG_RUNTIME_DIR:-/tmp}
@@ -101,6 +103,7 @@ run_dir_cleanup() {
   # ${a[@]+...}: bash 4.3 treats an empty array as unset under set -u.
   for p in ${JOB_PIDS[@]+"${JOB_PIDS[@]}"}; do kill_tree "$p"; done
   for p in ${JOB_PIDS[@]+"${JOB_PIDS[@]}"}; do wait "$p" 2>/dev/null || true; done
+  [[ -z $HOSTS_NEW ]] || rm -f -- "$HOSTS_NEW"
   [[ -n $RUN_DIR ]] && rm -rf -- "$RUN_DIR"
 }
 
@@ -158,6 +161,15 @@ readable_file() {
 # its destination, so they get the same shape check as session names.
 valid_host() {
   [[ "${1-}" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$ ]]
+}
+
+# The same names HerdrStore.parseHosts takes: none that every JavaScript
+# object has, because the store keeps what it knows of a host under its name.
+valid_listed_host() {
+  valid_host "${1-}" || return 1
+  case $1 in
+    constructor|hasOwnProperty|isPrototypeOf|propertyIsEnumerable|toLocaleString|toString|valueOf) return 1 ;;
+  esac
 }
 
 # The only way anything reaches another machine. ssh joins its arguments into
@@ -245,7 +257,7 @@ require_tools() {
   demo_on && return 0
   case ${1-} in
     app-*) command -v hc >/dev/null 2>&1 || die "could not read herdr-core" ;;
-    list) return 0 ;;
+    list|hosts-*) return 0 ;;
     *) command -v herdr >/dev/null 2>&1 || die "herdr is not installed" ;;
   esac
 }
@@ -1140,6 +1152,82 @@ cmd_peek() {
   peek_answer "$RUN_DIR/peek.out"
 }
 
+# ----------------------------------------------------------- the host list
+
+HOSTS_FILE="$HOME/.config/omarchy/herdr.json"
+# Beside HOME like the file it guards, not under XDG_CACHE_HOME: two callers
+# with different settings there must still meet.
+HOSTS_LOCK_DIR="$HOME/.cache/omarchy-herdr"
+
+# hosts_change <add|remove> <name>: changes `hosts` in herdr.json and nothing
+# else in it. The new file is written beside the old one and moved into place,
+# so it is there whole or not at all.
+hosts_change() {
+  local action=$1 name=${2-} real dir lock reason there=1 old state=""
+  valid_listed_host "$name" || die "not a host name"
+  command -v flock >/dev/null 2>&1 || die "flock is not installed"
+  run_dir_init || die "could not make a temporary directory"
+  private_dir "$HOSTS_LOCK_DIR" || die "could not use the cache directory"
+  # Tried once: whoever holds it is done in a moment, and the user can press
+  # again. The file is never removed, or two callers could hold two of them.
+  exec {lock}> "$HOSTS_LOCK_DIR/hosts.lock"
+  flock -n "$lock" || die "another change is being saved; try again"
+
+  old="$RUN_DIR/hosts.old"
+  if [[ -e $HOSTS_FILE || -L $HOSTS_FILE ]]; then
+    [[ -e $HOSTS_FILE ]] || die "herdr.json is a link to a file that is not there"
+  else
+    there=0
+    [[ $action == add ]] || { printf '{"ok":true}\n'; return; }
+    (umask "$INHERITED_UMASK"; mkdir -p -- "${HOSTS_FILE%/*}") 2>/dev/null || die "could not make the folder for herdr.json"
+  fi
+  # A link is followed, so the file behind it changes and the link stays.
+  real=$(readlink -f -- "$HOSTS_FILE") || die "could not read herdr.json"
+  dir=${real%/*}
+  [[ $real != /nix/store/* && $real != "${HERDR_TEST_STORE:-/nix/store}"/* ]] ||
+    die "herdr.json is managed by NixOS; add or remove the host in your configuration"
+  if (( there )); then
+    [[ -f $real ]] || die "herdr.json is not a regular file"
+    [[ -r $real ]] || die "could not read herdr.json"
+    [[ -w $real && -w $dir ]] || die "herdr.json is read-only"
+    state=$(stat -c '%d %i %u %g %a' -- "$real") || die "could not read herdr.json"
+    head -c "$((SESSION_FILE_CAP + 1))" -- "$real" > "$old" || die "could not read herdr.json"
+    (( $(wc -c < "$old") <= SESSION_FILE_CAP )) || die "herdr.json is too large"
+  else
+    [[ -w $dir ]] || die "herdr.json is read-only"
+    : > "$old"
+  fi
+
+  # jq gives up the lock: were this script killed, a jq left behind must not
+  # keep it. The mv below does keep it, until the new file is in place.
+  reason=$(jq -rs --arg name "$name" --arg action "$action" --argjson there "$there" '
+    if length == 0 and $there == 1 then "herdr.json is empty; delete it, or write {} in it"
+    elif length > 1 then "herdr.json is not valid JSON"
+    elif length == 1 and (.[0] | type) != "object" then "herdr.json is not a JSON object"
+    elif length == 1 and (.[0] | has("hosts")) and (.[0].hosts | type) != "array" then "herdr.json: hosts must be a list"
+    elif ((.[0].hosts // []) | index($name) != null) == ($action == "add") then "same"
+    else "" end' "$old" 2>/dev/null {lock}>&-) || die "herdr.json is not valid JSON"
+  [[ $reason != same ]] || { printf '{"ok":true}\n'; return; }
+  [[ -z $reason ]] || die "$reason"
+
+  HOSTS_NEW=$(mktemp "$dir/.herdr.json.XXXXXX" 2>/dev/null) || die "could not write herdr.json"
+  jq -s --arg name "$name" --argjson add "$([[ $action == add ]] && echo true || echo false)" '
+    (.[0] // {}) | .hosts = (if $add then (.hosts // []) + [$name] else .hosts | map(select(. != $name)) end)
+  ' "$old" > "$HOSTS_NEW" 2>/dev/null {lock}>&- || die "could not write herdr.json"
+  if (( there )); then chmod --reference="$real" -- "$HOSTS_NEW" 2>/dev/null || die "could not write herdr.json"; fi
+
+  # An editor does not know the lock, so its change is looked for last.
+  if (( there )); then
+    [[ $(readlink -f -- "$HOSTS_FILE") == "$real" && -w $real ]] && [[ $(stat -c '%d %i %u %g %a' -- "$real" 2>/dev/null) == "$state" ]] &&
+      cmp -s -- "$old" "$real"
+  else
+    [[ ! -e $HOSTS_FILE && ! -L $HOSTS_FILE ]]
+  fi || die "herdr.json changed meanwhile; try again"
+  mv -fT -- "$HOSTS_NEW" "$real" 2>/dev/null || die "could not write herdr.json"
+  HOSTS_NEW=""
+  printf '{"ok":true}\n'
+}
+
 # ------------------------------------------------------------ new session
 
 # Whether a session of that name exists on the host this runs against,
@@ -1734,6 +1822,10 @@ case "${1:-list}" in
     if demo_on; then
       printf '%s\n' '{"ok":true,"agent":"claude","state":"blocked","rule":"permission_prompt","region":"prompt_box_body","evidence":"Allow edit to src/<b>x</b>.rs?\n1. Yes\n2. No","note":""}'
     else cmd_explain "${1-}" "${2-}"; fi ;;
+  hosts-add|hosts-remove)
+    action=${1#hosts-}; shift
+    [[ -z $HOST ]] || die "the host list is this machine's"
+    if demo_on; then printf '{"ok":true}\n'; else hosts_change "$action" "${1-}"; fi ;;
   peek) shift; if demo_on; then demo_peek; else cmd_peek "${1-}" "${2-}"; fi ;;
   app-peek)
     shift

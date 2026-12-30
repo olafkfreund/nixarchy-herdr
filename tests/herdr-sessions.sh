@@ -1908,4 +1908,185 @@ done
 check "112 demo ran nothing" test ! -s "$FAKE_LOG"
 "$script" demo off >/dev/null
 
+# Case 113: hosts-add and hosts-remove. The file is changed whole or not at all.
+reset
+hosts_dir="$HOME/.config/omarchy"
+hosts="$hosts_dir/herdr.json"
+# shellcheck disable=SC2317,SC2329 # called through check
+hosts_are() { jq -e --argjson want "$1" '. == $want' "$hosts"; }
+# Everything a failed change must leave as it was: links, modes and content.
+hosts_state() { (cd "$HOME/.config" && find . "$tmp/elsewhere" "$tmp/store" -printf '%p %y %m %l\n' -type f -exec sha1sum {} + 2>/dev/null | sort); }
+# refused <what> <message> <command...>: that message, and nothing changed.
+refused() {
+  local what=$1 message=$2 before
+  shift 2
+  before=$(hosts_state)
+  out=$("$@")
+  check "113 $what: refused" error_is "$message"
+  check "113 $what: nothing changed" test "$before" = "$(hosts_state)"
+}
+rm -rf -- "$hosts_dir"
+out=$("$script" hosts-remove razer)
+check "113 nothing to remove from" jq -e '.ok' <<<"$out"
+check "113 and no file made" test ! -e "$hosts"
+out=$("$script" hosts-add razer)
+check "113 the first host makes the file" jq -e '. == {ok: true}' <<<"$out"
+check "113 with that host" hosts_are '{"hosts":["razer"]}'
+check "113 for the user only" test "$(stat -c %a "$hosts")" = 600
+
+printf '{"other":{"a":1.50},"hosts":["b","user@x",7,"b"]}' > "$hosts"
+chmod 640 "$hosts"
+"$script" hosts-add new.host-1 >/dev/null
+check "113 the rest stays, whatever it is" hosts_are '{"other":{"a":1.5},"hosts":["b","user@x",7,"b","new.host-1"]}'
+check "113 and so do the permissions" test "$(stat -c %a "$hosts")" = 640
+before=$(stat -c '%i %y' "$hosts")
+out=$("$script" hosts-add b)
+check "113 a host that is there" jq -e '.ok' <<<"$out"
+out=$("$script" hosts-remove nothere)
+check "113 a host that is not there" jq -e '.ok' <<<"$out"
+check "113 neither writes" test "$before" = "$(stat -c '%i %y' "$hosts")"
+"$script" hosts-remove b >/dev/null
+check "113 removed, every time it is there" hosts_are '{"other":{"a":1.5},"hosts":["user@x",7,"new.host-1"]}'
+check "113 no unfinished copy" test "$(find "$hosts_dir" | wc -l)" = 2
+: > "$hosts"
+refused "an empty file" "herdr.json is empty; delete it, or write {} in it" "$script" hosts-add razer
+
+for body in '{"hosts":["a"]' '{"hosts":[]}{"hosts":[]}'; do
+  printf '%s' "$body" > "$hosts"
+  refused "[$body]" "herdr.json is not valid JSON" "$script" hosts-add razer
+done
+printf '["a"]' > "$hosts"
+refused "a list" "herdr.json is not a JSON object" "$script" hosts-add razer
+for body in '{"hosts":"lab"}' '{"hosts":null}'; do
+  printf '%s' "$body" > "$hosts"
+  refused "[$body]" "herdr.json: hosts must be a list" "$script" hosts-remove lab
+done
+{ printf '{"hosts":[],"x":"'; head -c 1048576 /dev/zero | tr '\0' x; printf '"}'; } > "$hosts"
+refused "over 1 MB" "herdr.json is too large" "$script" hosts-add razer
+
+printf '{"hosts":["a"]}' > "$hosts"
+chmod 400 "$hosts"
+refused "a read-only file" "herdr.json is read-only" "$script" hosts-add razer
+chmod 600 "$hosts"
+chmod 500 "$hosts_dir"
+refused "a read-only folder" "herdr.json is read-only" "$script" hosts-add razer
+chmod 700 "$hosts_dir"
+
+mkdir -p "$tmp/elsewhere" "$tmp/store"
+mv "$hosts" "$tmp/elsewhere/mine.json"
+ln -s "$tmp/elsewhere/mine.json" "$hosts"
+"$script" hosts-add razer >/dev/null
+check "113 a link: the file behind it changes" jq -e '.hosts == ["a","razer"]' "$tmp/elsewhere/mine.json"
+check "113 and the link stays" test "$(readlink "$hosts")" = "$tmp/elsewhere/mine.json"
+cp "$tmp/elsewhere/mine.json" "$tmp/store/x.json"
+ln -sf "$tmp/store/x.json" "$hosts"
+managed="herdr.json is managed by NixOS; add or remove the host in your configuration"
+refused "a link into the store" "$managed" env HERDR_TEST_STORE="$tmp/store" "$script" hosts-add nas
+if real=$(readlink -f "$(command -v jq)") && [[ $real == /nix/store/* ]]; then
+  ln -sf "$real" "$hosts"
+  refused "a link into the real store" "$managed" "$script" hosts-add nas
+fi
+ln -sf "$tmp/elsewhere/gone" "$hosts"
+refused "a link to nothing" "herdr.json is a link to a file that is not there" "$script" hosts-add nas
+ln -sfn "$tmp/elsewhere" "$hosts"
+refused "a link to a folder" "herdr.json is not a regular file" "$script" hosts-add nas
+rm -f -- "$hosts"
+
+# A jq that stops once, between the read and the move, for what happens then.
+mkdir -p "$tmp/hook"
+FAKE_REAL_JQ=$(command -v jq)
+export FAKE_REAL_JQ
+cat > "$tmp/hook/jq" <<'FAKE'
+#!/bin/bash
+if [[ -n ${FAKE_JQ_HOOK-} && $* == *'$add'* ]]; then eval "$FAKE_JQ_HOOK"; fi
+exec "$FAKE_REAL_JQ" "$@"
+FAKE
+chmod +x "$tmp/hook/jq"
+changed="herdr.json changed meanwhile; try again"
+printf '{"hosts":["a"]}' > "$hosts"
+out=$(FAKE_JQ_HOOK="printf '{\"hosts\":[\"mine\"]}' > '$hosts'" PATH="$tmp/hook:$PATH" "$script" hosts-add razer)
+check "113 changed meanwhile: refused" error_is "$changed"
+check "113 changed meanwhile: that change stays" hosts_are '{"hosts":["mine"]}'
+printf '{"hosts":["mine"]}' > "$tmp/elsewhere/same.json"
+out=$(FAKE_JQ_HOOK="ln -sf '$tmp/elsewhere/same.json' '$hosts'" PATH="$tmp/hook:$PATH" "$script" hosts-add razer)
+check "113 became a link meanwhile: refused" error_is "$changed"
+check "113 became a link meanwhile: it stays one" test -L "$hosts"
+rm -f -- "$hosts"
+out=$(FAKE_JQ_HOOK="printf '{}' > '$hosts'" PATH="$tmp/hook:$PATH" "$script" hosts-add razer)
+check "113 made meanwhile: refused" error_is "$changed"
+check "113 made meanwhile: it stays" hosts_are '{}'
+
+out=$(rm -f "$hosts"; printf '{"hosts":["a"]}' > "$hosts"; FAKE_JQ_HOOK="chmod 400 '$hosts'" PATH="$tmp/hook:$PATH" "$script" hosts-add razer)
+check "113 made read-only meanwhile: refused" error_is "$changed"
+check "113 made read-only meanwhile: it stays so" test "$(stat -c %a "$hosts")" = 400
+check "113 made read-only meanwhile: same hosts" hosts_are '{"hosts":["a"]}'
+chmod 600 "$hosts"
+check "113 no unfinished copy after a refusal" test "$(find "$hosts_dir" "$tmp/elsewhere" -name '.herdr.json*' | wc -l)" = 0
+
+# A write, a copy of the permissions and a move that fail.
+refused "a write that fails" "could not write herdr.json" env FAKE_JQ_HOOK='printf half; exit 1' PATH="$tmp/hook:$PATH" "$script" hosts-add razer
+for tool in chmod mv; do
+  mkdir -p "$tmp/no-$tool"
+  printf '#!/bin/bash\n[[ $* != *herdr.json* ]] || exit 1\nexec %q "$@"\n' "$(command -v "$tool")" > "$tmp/no-$tool/$tool"
+  chmod +x "$tmp/no-$tool/$tool"
+  refused "a $tool that fails" "could not write herdr.json" env PATH="$tmp/no-$tool:$PATH" "$script" hosts-add razer
+done
+
+# The lock. A is held after its read; B must hear about it before A goes on.
+rm -f -- "$hosts" "$tmp/holding" "$tmp/go"
+FAKE_JQ_HOOK="touch '$tmp/holding'; while [[ ! -e '$tmp/go' ]]; do sleep 0.05; done" \
+  PATH="$tmp/hook:$PATH" "$script" hosts-add first > "$tmp/first" &
+first_pid=$!
+for ((i = 0; i < 100; i++)); do [[ ! -e $tmp/holding ]] || break; sleep 0.05; done
+busy="another change is being saved; try again"
+out=$("$script" hosts-add second)
+check "113 a second change meanwhile" error_is "$busy"
+out=$(XDG_CACHE_HOME="$tmp/other-cache" "$script" hosts-add second)
+check "113 also from another cache folder" error_is "$busy"
+check "113 A was still held" kill -0 "$first_pid"
+touch "$tmp/go"
+wait "$first_pid"
+check "113 A is saved" hosts_are '{"hosts":["first"]}'
+# Killed while it holds the lock: only bash dies, what it started goes on.
+rm -f -- "$tmp/holding" "$tmp/go"
+FAKE_JQ_HOOK="touch '$tmp/holding'; while [[ ! -e '$tmp/go' ]]; do sleep 0.05; done" \
+  PATH="$tmp/hook:$PATH" "$script" hosts-add killed > "$tmp/first" &
+first_pid=$!
+for ((i = 0; i < 100; i++)); do [[ ! -e $tmp/holding ]] || break; sleep 0.05; done
+out=$("$script" hosts-add second)
+check "113 A holds the lock again" error_is "$busy"
+kill -KILL "$first_pid"
+wait "$first_pid" 2>/dev/null
+out=$("$script" hosts-add second)
+check "113 after a kill the next change works" jq -e '.ok' <<<"$out"
+touch "$tmp/go"
+check "113 and the file is whole" hosts_are '{"hosts":["first","second"]}'
+rm -f -- "$hosts" "$hosts_dir"/.herdr.json.*
+
+pids=()
+for i in 1 2 3 4 5 6 7 8; do "$script" hosts-add "h$i" > "$tmp/add-$i" & pids+=($!); done
+wait "${pids[@]}"
+said_ok=$(for i in 1 2 3 4 5 6 7 8; do jq -r --arg h "h$i" 'if .ok then $h else empty end' "$tmp/add-$i"; done | sort | tr '\n' ' ')
+check "113 eight at once: some saved" test -n "$said_ok"
+check "113 eight at once: the file has those and no others" test "$said_ok" = "$(jq -r '.hosts[]' "$hosts" | sort | tr '\n' ' ')"
+
+for name in '' -x 'a b' user@host '*' "$(printf 'a%.0s' {1..64})" constructor toString; do
+  refused "[${name:0:12}]" "not a host name" "$script" hosts-add "$name"
+done
+refused "on another host" "the host list is this machine's" "$script" --host h1 hosts-add razer
+: > "$FAKE_LOG"
+coreutils=$(dirname "$(readlink -f "$(command -v chmod)")")
+mkdir -p "$tmp/no-herdr-hosts"
+for tool in bash jq flock cmp; do ln -sf "$(command -v "$tool")" "$tmp/no-herdr-hosts/$tool"; done
+out=$(PATH="$tmp/no-herdr-hosts:$coreutils" "$script" hosts-add nohere)
+check "113 works without herdr here" jq -e '.ok' <<<"$out"
+check "113 and called nothing" test ! -s "$FAKE_LOG"
+"$script" demo on >/dev/null
+before=$(hosts_state)
+out=$("$script" hosts-add demo-host)
+check "113 demo: ok" jq -e '.ok' <<<"$out"
+check "113 demo: nothing changed" test "$before" = "$(hosts_state)"
+"$script" demo off >/dev/null
+rm -rf -- "$hosts_dir" "$tmp/elsewhere" "$tmp/store"
+
 exit "$failed"
