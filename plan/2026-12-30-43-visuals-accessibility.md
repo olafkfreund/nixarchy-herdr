@@ -287,6 +287,14 @@ None yet.
 - 4: `bash tests/card-view.sh <directory>` → the dialog's screenshot looked at by the manager: it scrolls, the buttons stay, Cancel is selected
 - 5 red: `bash tests/card-view.sh` → "nothing visible is named: Looking for sessions…"; `node tests/ui-menu.cjs` → "the reply is named (#43)"
 - 5: `bash tests/card-view.sh` (case names), `node tests/ui-menu.cjs` and `bash tests/qml-load.sh` → exit 0
+- 6: `bash tests/herdr-sessions.sh` (375 cases), all eight `tests/*.cjs` and all seven other `tests/*.sh` → exit 0, no FAIL
+- O1: `node tests/session-actions.cjs` → exit 0
+- O2: `node tests/session-actions.cjs` → exit 0
+- O3: `node tests/ui-model.cjs` and `node tests/ui-panel.cjs` → exit 0
+- O4: `bash tests/card-view.sh` (cases list, follow) → exit 0
+- O5: `node tests/ui-card.cjs` → exit 0
+- O6: `bash tests/card-view.sh` (case dialog) → exit 0
+- O7: `bash tests/card-view.sh` (case names) and `node tests/ui-menu.cjs` → exit 0
 
 ## Review triage
 

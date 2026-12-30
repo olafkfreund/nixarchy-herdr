@@ -35,12 +35,13 @@ chord or `Esc` closes it. Its text and width follow your theme's font size
 and the monitor's scale, like the rest of the desktop, and it stays below the
 bar. It lists this machine's sessions first, then each
 host in `~/.config/omarchy/herdr.json`, with every remote row named
-`host · session`. The title line says how each host answered: `●` something
-running, `○` nothing running, `–` no answer, `…` not answered yet. The line
-under the title says why a host gave none: login refused, host key not accepted,
-name not found, timed out, unreachable, or an unexpected answer. It also says
+`host · session`. Under the title, every host that answered is named with its
+state: `●` running, `○` nothing running, `…` checking. A host that did not
+answer has its own line, `✕` and why: login refused, host key not accepted,
+name not found, timed out, unreachable, or an unexpected answer. After three
+such lines the rest are counted. It also says
 when herdr is not installed there, and names a mistake in `herdr.json`; the
-valid hosts in that file still work. A server
+valid hosts in that file still work. An empty list says why it is empty. A server
 whose agents could not be read says `unreadable`, and a second action
 started while one runs says `busy: … is still running`.
 
@@ -118,7 +119,8 @@ Dropdown panel only:
 | Key | Does |
 | --- | --- |
 | `←` / `→` | Choose between Cancel and Kill, Delete or Send |
-| `Enter` | Confirm the highlighted choice; it opens on Cancel |
+| `↑` `↓` `PgUp` `PgDn` | Scroll a long question |
+| `Enter` | Confirm the highlighted choice; it opens on Cancel, and a resting pointer never changes it |
 | `Esc` | Cancel |
 
 Kill is `K`, not `k`: Omarchy's shared key handler takes lowercase `k` as
@@ -189,7 +191,9 @@ The bar badge sits in the bottom-right corner of the icon. Its number is how
 many agents need you: those waiting on an answer plus those that finished
 unseen, with `!` after it while the desktop app is marked. It turns red when an
 agent is blocked (or the data is stale), green when work finished while you
-were looking elsewhere, and amber while something is still running. With nothing
+were looking elsewhere, and amber while something is still running. Its corners
+are square when an agent is blocked or the data is stale, and round otherwise,
+so the shape says it without the colour. With nothing
 needed it is a small dot in the state colour, and `!` alone means the data is
 stale. When every agent is idle the badge goes away and the icon stands on its
 own. Hover the icon for every part: servers, agents, waiting on you, finished,
@@ -201,23 +205,26 @@ Each row in the panel is one session:
 - the projects open inside it, taken from the workspace labels
 - how many agents it holds, and what the most urgent of them is up to
 - what every one of those agents is doing, from its terminal title, with its
-  own status dot beside it. The line above the title names where it sits: its
+  own status mark beside it. The line above the title names where it sits: its
   workspace, then its tab if you gave the tab a name. All of them, however many and wherever herdr keeps
   them: a pane in a second tab counts the same as one sitting in front of you.
   Each of those lines is its own way in
-- a dot in the session's colour, taking the state of its loudest agent
+- a mark in the session's colour, taking the state of its loudest agent, or `–`
+  when its server is stopped
 
 ## The states
 
 Herdr classifies every agent, and two of those states are the reason to look
 at all:
 
-| | | |
-|---|---|---|
-| **needs you** | red | herdr recognised an approval or a question on screen: that agent is waiting on an answer |
-| **done** | green | it finished work you have not seen yet. Focusing the tab turns it back into plain idle |
-| working | accent | busy |
-| idle | grey | ready for input, and already seen |
+| | | | |
+|---|---|---|---|
+| **needs you** | `▲` | red | herdr recognised an approval or a question on screen: that agent is waiting on an answer |
+| **done** | `✓` | green | it finished work you have not seen yet. Focusing the tab turns it back into plain idle |
+| working | `●` | accent | busy |
+| idle | `○` | grey | ready for input, and already seen |
+| error | `✕` | red | the agent stopped on an error |
+| unknown | `?` | grey | a state this version does not know |
 
 Every agent line carries its state as a word, right-aligned in a line down
 the edge of the panel, so what the herd is doing is a single glance rather than
@@ -228,7 +235,7 @@ herdr's own attention queue, the order its agent panel takes when
 `agent_panel_sort = "priority"`. `idle` is written as **ready**, because it is the ordinary resting
 state and "idle" reads like a fault.
 
-Both **needs you** and **done** are written in the strong weight and in colour, along with the title beside them, and their whole row is washed in that colour: red for a question, green for work that finished. **working** and **ready** stay quiet, because a panel where every line is coloured is a panel where colour means nothing. A dot is something you have to be looking at; a row of colour is something you catch out of the corner of your eye, which is how a pinned panel is read at all. The badge in the bar takes the same colour, so a herd that wants something says so with the panel closed.
+Both **needs you** and **done** are written in the strong weight and in colour, along with the title beside them, and their whole row is washed in that colour: red for a question, green for work that finished. **working** and **ready** stay quiet, because a panel where every line is coloured is a panel where colour means nothing. A mark is something you have to be looking at; a row of colour is something you catch out of the corner of your eye, which is how a pinned panel is read at all. The badge in the bar takes the same colour, so a herd that wants something says so with the panel closed.
 
 Waiting beats finished beats busy, wherever a session has to be summed up in
 one colour.
@@ -243,13 +250,13 @@ done = "#006800"
 working = "#6f5500"
 ```
 
-Those two are Modus Operandi's. `done` colours the finished labels, dots, row
-washes and the count badge; `working` colours the working labels, dots and the
+Those two are Modus Operandi's. `done` colours the finished labels, marks, row
+washes and the count badge; `working` colours the working labels, marks and the
 count badge. Both follow a theme switch. Pick colours that stay readable on the
 panel background and behind the badge's number.
 
 Without them, the colours stay as they were: green for done, amber for the
-working badge, and the theme's accent for working labels and dots. Blocked
+working badge, and the theme's accent for working labels and marks. Blocked
 keeps the theme's urgent colour either way. The same entries in
 `~/.config/omarchy/shell.toml` override whichever theme is selected.
 
