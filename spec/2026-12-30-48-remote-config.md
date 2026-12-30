@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 48
 intent: intent/2026-12-30-48-remote-config.md
 ---
