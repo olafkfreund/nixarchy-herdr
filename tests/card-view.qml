@@ -4,6 +4,7 @@ import QtQuick
 import QtTest
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 
 ShellRoot {
   id: shell
@@ -70,9 +71,9 @@ ShellRoot {
     property bool pinned: false
     property bool pinnable: false
     property var activeCard: card
-    property color foreground: Color.foreground
-    property color accent: Color.accent
-    property color urgent: Color.urgent
+    property color foreground: Commons.Color.foreground
+    property color accent: Commons.Color.accent
+    property color urgent: Commons.Color.urgent
     property string fontFamily: Style.font.family
     function close() { opened = false }
   }
@@ -81,19 +82,32 @@ ShellRoot {
   FloatingWindow {
     id: win
     implicitWidth: 420
-    implicitHeight: 360
+    implicitHeight: which === "look" ? 640 : 360
     visible: true
-    color: Color.background
-    Item {
+    color: Commons.Color.background
+    Rectangle {
+      id: page
       anchors.fill: parent
-      anchors.margins: 12
-      Card { id: card; panel: model; maxHeight: parent.height }
+      color: Commons.Color.background
+      Item {
+        anchors.fill: parent
+        anchors.margins: 12
+        Card { id: card; panel: model; maxHeight: parent.height }
+      }
     }
     TestCase { id: input; when: false; name: "input" }
   }
 
   Component.onCompleted: {
-    if (which === "list") {
+    if (which === "look") {
+      add(mixed, function () { return text("Broken run") !== null }, function () { shoot(); return true })
+      add(function () {}, function () { return shot }, function () {
+        // Every title starts at the same place, whatever the mark beside it.
+        var xs = ["Drop the legacy invoice table", "Rewrite the receipt formatter", "Token names for the new palette", "Broken run"]
+          .map(function (t) { return Math.round(text(t).mapToItem(card, 0, 0).x) })
+        return same(xs.every(function (x) { return x === xs[0] }), true, "titles line up: " + xs)
+      })
+    } else if (which === "list") {
       var before
       add(function () { local(sessions(upTo(20), "a")) }, function () { return list() && list().count === 20 && list().contentHeight > 400 }, function () {
         list().contentY = 300
@@ -179,5 +193,27 @@ ShellRoot {
       })
     }
   }
+  // A bit of everything, for the screenshots.
+  function mixed() {
+    var a = function (pane, title, status, place) { return { pane: pane, title: title, status: status, workspace: place, tab: "", seq: 1 } }
+    var s = function (name, over) { return Object.assign(shell.session(0, ""), { name: name, projects: ["billing-api"] }, over) }
+    HerdrStore.hostNames = ["razer", "p620", "lab"]
+    HerdrStore.applyHostPayload("razer", JSON.stringify({ ok: true, sessions: [
+      s("train", { done: 1, agents: 2, agentList: [a("w1:p1", "Upgrade the search index", "done", "search"), a("w1:p2", "Odd state", "strange", "")] })] }), 0)
+    HerdrStore.applyHostPayload("p620", JSON.stringify({ ok: true, sessions: [] }), 0)
+    HerdrStore.applyHostPayload("lab", JSON.stringify({ ok: false, error: "lab: ssh login refused" }), 0)
+    local([s("default", { isDefault: true, blocked: 1, working: 1, agents: 4, agentList: [
+        a("w1:p1", "Drop the legacy invoice table", "blocked", "Migration"), a("w1:p2", "Rewrite the receipt formatter", "working", "Receipts"),
+        a("w1:p3", "Token names for the new palette", "idle", "Palette"), a("w1:p4", "Broken run", "error", "")] }),
+      s("9", { running: false, agents: 0, agentList: [] })])
+  }
+  function shoot() {
+    var file = Quickshell.env("SHOT")
+    if (!file) { shot = true; return }
+    var begun = page.grabToImage(function (r) { shell.shot = r.saveToFile(file) || fail("could not save " + file) })
+    if (!begun) fail("no screenshot")
+  }
+  property bool shot: false
+
   Timer { interval: 15; running: true; repeat: true; onTriggered: shell.tick() }
 }

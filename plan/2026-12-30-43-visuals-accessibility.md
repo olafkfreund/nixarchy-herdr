@@ -279,6 +279,9 @@ None yet.
 - 1: all eight `tests/*.cjs`, `bash tests/shared-store.sh` and `bash tests/qml-load.sh` → exit 0
 - 2 red: `bash tests/card-view.sh` with the old list → "the scroll position after a poll: got 0, want 300"
 - 2: `bash tests/card-view.sh`, three times → exit 0 each; `node tests/session-actions.cjs` → exit 0
+- 3 red: `node tests/ui-model.cjs` → "Missing function: statusMark"; `node tests/ui-panel.cjs` → "needs you: square"
+- 3: `node tests/ui-model.cjs`, `node tests/ui-panel.cjs`, `node tests/ui-contrast.cjs` and `bash tests/card-view.sh` → exit 0
+- 3: `bash tests/card-view.sh <directory>` → four screenshots, dark and light at 0.8 and 1.6, looked at by the manager: marks clear, titles in line
 
 ## Review triage
 

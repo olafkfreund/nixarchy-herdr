@@ -15,6 +15,15 @@ const src = fs.readFileSync(`${__dirname}/../Panel.qml`, 'utf8');
   assert.equal(t(0, false), '', 'working: dot');
 }
 
+// Badge shape: square corners when something needs you, round otherwise (#43).
+{
+  const expr = src.match(/id: badge\n[^]*?\n\s+radius: ([^\n]+)/)[1];
+  const r = (blockedCount, appMark) => vm.runInNewContext(expr, { Math, height: 12, herd: { blockedCount, appMark } });
+  assert.equal(r(0, false), 6, 'done or working: round');
+  assert.ok(r(1, false) <= 3, 'needs you: square');
+  assert.ok(r(0, true) <= 3, 'the app is not live: square');
+}
+
 // Width expression: chosen width wins, scale applies, screen room caps.
 {
   const m = src.match(/readonly property real cardWidth: ([^\n]+)\n\s+(chosenWidth[^\n]+)/);

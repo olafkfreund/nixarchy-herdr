@@ -56,6 +56,9 @@ PanelKeyCatcher {
   readonly property real listCap:
     Math.max(Style.space(40), card.maxHeight - card.chrome)
 
+  // One width for every status mark, so the titles keep one left edge.
+  readonly property int markWidth: Math.round(Style.space(14) * card.panel.textScale)
+
   // What the host measures its card against.
   readonly property real bodyHeight: content.implicitHeight
 
@@ -409,31 +412,30 @@ PanelKeyCatcher {
           anchors.rightMargin: Style.space(6)
           spacing: Style.space(7)
 
-          // The dot is the session's own state at a glance: red when an
-          // agent in there is blocked, accent while one is working, grey
-          // when it is idle and fainter still when the server is down.
+          // The mark is the session's own state at a glance, by shape and by
+          // colour: that of its loudest agent, or a dash when the server is down.
           Item {
-            width: Style.space(14)
-            height: Style.space(14)
+            width: card.markWidth
+            height: sessionTitle.height
             anchors.top: parent.top
-            anchors.topMargin: Style.space(3)
 
             Text {
               anchors.centerIn: parent
-              text: panel.iconDot
+              text: panel.sessionMark(row.modelData)
               textFormat: Text.PlainText
               font.family: panel.fontFamily
-              font.pixelSize: Math.round(Style.space(7) * card.panel.textScale)
+              font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
               color: panel.statusColor(row.modelData)
             }
           }
 
           Column {
             id: agentColumn
-            width: parent.width - Style.space(21) - actions.width - rowContent.spacing
+            width: parent.width - card.markWidth - rowContent.spacing - actions.width - rowContent.spacing
             spacing: Style.space(2)
 
             Item {
+              id: sessionTitle
               width: parent.width
               height: name.implicitHeight
 
@@ -611,11 +613,13 @@ PanelKeyCatcher {
                   // a two-line agent still reads as one entry starting at
                   // the top instead of a bracket around a paragraph.
                   anchors.top: parent.top
-                  anchors.topMargin: agentRow.pad + Style.space(3)
-                  text: panel.iconDot
+                  anchors.topMargin: agentRow.pad
+                  width: card.markWidth
+                  horizontalAlignment: Text.AlignHCenter
+                  text: panel.statusMark(agentRow.modelData.status)
                   textFormat: Text.PlainText
                   font.family: panel.fontFamily
-                  font.pixelSize: Math.round(Style.space(5) * card.panel.textScale)
+                  font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
                   color: panel.agentColor(agentRow.modelData.status)
 
                   SequentialAnimation on opacity {

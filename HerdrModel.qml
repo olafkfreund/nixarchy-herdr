@@ -44,7 +44,6 @@ Item {
   readonly property string script:
     Qt.resolvedUrl("bin/herdr-sessions").toString().replace(/^file:\/\//, "")
 
-  readonly property string iconDot: "\uF111"
   readonly property string iconOpen: "\uF2D2"
   readonly property string iconTrash: "\uF1F8"
   // nf-md-skull, U+F068C. Written as its surrogate pair because a `\u`
@@ -840,6 +839,20 @@ Item {
     if (agent.workspace) parts.push(agent.workspace)
     if (agent.tab) parts.push(agent.tab)
     return parts.join("  ·  ")
+  }
+
+  // The state as a shape, for whoever cannot tell the colours apart.
+  function statusMark(status) {
+    if (status === "blocked") return "\u25b2"
+    if (status === "error") return "\u2715"
+    if (status === "done") return "\u2713"
+    if (status === "working") return "\u25cf"
+    if (status === "idle") return "\u25cb"
+    return "?"
+  }
+
+  function sessionMark(session) {
+    return session && session.running ? statusMark(priority(session)) : "\u2013"
   }
 
   function agentColor(status) {
