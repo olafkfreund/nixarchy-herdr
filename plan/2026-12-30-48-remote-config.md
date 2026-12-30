@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 48
 spec: spec/2026-12-30-48-remote-config.md
 # coders: none. The steps build on each other, so the manager does them in one session.
