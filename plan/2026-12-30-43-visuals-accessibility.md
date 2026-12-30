@@ -285,6 +285,8 @@ None yet.
 - 4 red: `bash tests/card-view.sh` with the shell's dialog → "both buttons are in the card: got false, want true"
 - 4: `bash tests/card-view.sh` (case dialog), `node tests/legacy-menu.cjs`, `node tests/ui-menu.cjs` and `bash tests/qml-load.sh` → exit 0
 - 4: `bash tests/card-view.sh <directory>` → the dialog's screenshot looked at by the manager: it scrolls, the buttons stay, Cancel is selected
+- 5 red: `bash tests/card-view.sh` → "nothing visible is named: Looking for sessions…"; `node tests/ui-menu.cjs` → "the reply is named (#43)"
+- 5: `bash tests/card-view.sh` (case names), `node tests/ui-menu.cjs` and `bash tests/qml-load.sh` → exit 0
 
 ## Review triage
 

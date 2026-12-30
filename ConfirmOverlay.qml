@@ -33,6 +33,8 @@ Item {
   z: 10
   visible: opened
   focus: opened
+  Accessible.role: Accessible.Dialog
+  Accessible.name: message
 
   onOpenedChanged: if (opened) { dialog.selectedIndex = 0; question.contentY = 0 }
 
@@ -161,11 +163,17 @@ Item {
             borderSpec: Border.flat(selected ? (index === 1 ? Commons.Color.urgent : Commons.Color.accent)
               : Util.alpha(tone, index === 1 ? 0.56 : 0.38), Style.normalBorderWidth)
             radius: 0
+            Accessible.role: Accessible.Button
+            Accessible.name: modelData
+            Accessible.focusable: true
+            Accessible.focused: selected
+            Accessible.onPressAction: dialog.answer(index)
 
             Text {
               id: label
               anchors.centerIn: parent
               text: choice.modelData
+              Accessible.ignored: true
               textFormat: Text.PlainText
               color: !choice.selected ? root.foreground
                 : choice.index === 1 ? Commons.Color.urgent : Commons.Color.accent

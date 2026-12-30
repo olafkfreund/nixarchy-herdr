@@ -107,6 +107,34 @@ ShellRoot {
           .map(function (t) { return Math.round(text(t).mapToItem(card, 0, 0).x) })
         return same(xs.every(function (x) { return x === xs[0] }), true, "titles line up: " + xs)
       })
+    } else if (which === "names") {
+      // What a screen reader is told: a role and a name on what matters, and
+      // no mark read out, because the word is already in the row's name.
+      var named = function (name, role) {
+        return find(card, function (i) { return i.visible && i.Accessible.name === name && i.Accessible.role === role }) !== null
+          ? true : fail("nothing visible is named: " + name)
+      }
+      var silent = function (mark) {
+        return find(card, function (i) { return i.visible && i.text === mark && i.font !== undefined && !i.Accessible.ignored }) === null
+          ? true : fail("the mark is read out: " + mark)
+      }
+      add(function () {}, function () { return text(model.emptyText()) !== null }, function () {
+        return named(model.emptyText(), Accessible.StaticText)
+      })
+      add(mixed, function () { return text("Broken run") !== null }, function () {
+        return named("razer running, p620 nothing running, lab: ssh login refused", Accessible.StaticText)
+          && named("Shared session, 4 agents, 1 needs you", Accessible.ListItem)
+          && named("Workspace 9, stopped", Accessible.ListItem)
+          && named("Broken run, error", Accessible.ListItem)
+          && ["\u25b2", "\u2715", "\u2713", "\u25cf", "\u25cb", "?", "\u2013"].every(silent)
+      })
+      add(function () { model.ask(model.sessions[0], "kill") }, function () { return model.confirmOpen }, function () {
+        return named(model.plain(model.confirmMessage()), Accessible.Dialog)
+          && named("Cancel", Accessible.Button) && named("Kill", Accessible.Button)
+      })
+      add(function () { model.closeConfirm(); model.actionError = "it did not work" }, function () { return model.errorLine() !== "" }, function () {
+        return named(model.errorLine(), Accessible.AlertMessage)
+      })
     } else if (which === "dialog") {
       var answers = []
       var box = function () { return find(card, function (i) { return i.dialog !== undefined }) }

@@ -85,6 +85,7 @@ assert.match(menu, /height: Math\.min\(replyText\.implicitHeight, root\.replyBud
   assert.doesNotMatch(budget, /card\.|newRow|replyBox|bodyHeight/, 'reply budget is independent of the card');
 }
 assert.match(menu, /Flickable \{\n\s+id: replyBox/);
+assert.match(menu, /id: replyText[^]*?textFormat: Text\.PlainText[^]*?Accessible\.role: Accessible\.StaticText\n\s+Accessible\.name: text\n/, 'the reply is named (#43)');
 assert.doesNotMatch(menu, /replyFrom/);
 assert.doesNotMatch(menu, /Qt\.darker\([^)]*foreground/);
 assert.doesNotMatch(menu, /Qt\.darker/);

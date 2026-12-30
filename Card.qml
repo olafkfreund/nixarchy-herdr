@@ -275,6 +275,9 @@ PanelKeyCatcher {
       width: parent.width
       visible: lines.length > 0
       spacing: Style.space(1)
+      // In words and all of them: the lines have marks, and stop at three failures.
+      Accessible.role: Accessible.StaticText
+      Accessible.name: panel.hostsSpoken()
 
       Repeater {
         model: hostBox.lines
@@ -290,6 +293,7 @@ PanelKeyCatcher {
           font.family: panel.fontFamily
           font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
           color: modelData.bad ? panel.urgent : Qt.alpha(panel.foreground, .82)
+          Accessible.ignored: true
         }
       }
     }
@@ -305,6 +309,8 @@ PanelKeyCatcher {
         anchors.verticalCenter: parent.verticalCenter
         width: parent.width
         text: panel.errorLine()
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: text
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         maximumLineCount: 3
@@ -375,6 +381,7 @@ PanelKeyCatcher {
         Accessible.role: Accessible.ListItem
         // sessionLabel already names the host, when there is one.
         Accessible.name: panel.sessionLabel(modelData) + ", " + panel.countLabel(modelData)
+                         + (panel.noteLabel(modelData) ? ", " + panel.noteLabel(modelData) : "")
         Accessible.focused: panel.cursorOnSession(row.index) && !panel.agentAt(panel.cursor)
         readonly property alias agentRepeater: agentRepeater
 
@@ -422,6 +429,7 @@ PanelKeyCatcher {
             Text {
               anchors.centerIn: parent
               text: panel.sessionMark(row.modelData)
+              Accessible.ignored: true
               textFormat: Text.PlainText
               font.family: panel.fontFamily
               font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
@@ -617,6 +625,7 @@ PanelKeyCatcher {
                   width: card.markWidth
                   horizontalAlignment: Text.AlignHCenter
                   text: panel.statusMark(agentRow.modelData.status)
+                  Accessible.ignored: true
                   textFormat: Text.PlainText
                   font.family: panel.fontFamily
                   font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
@@ -843,6 +852,8 @@ PanelKeyCatcher {
         width: parent.width
         horizontalAlignment: Text.AlignHCenter
         text: panel.emptyText()
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
         font.family: panel.fontFamily

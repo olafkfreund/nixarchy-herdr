@@ -542,6 +542,8 @@ Item {
                 ? "waiting " + root.waitSecs + " s \u00b7 Esc cancels"
                 : root.promptReply
               textFormat: Text.PlainText
+              Accessible.role: Accessible.StaticText
+              Accessible.name: text
               wrapMode: Text.Wrap
               font.family: "monospace"
               font.pixelSize: Math.round(Style.font.caption * herd.textScale)
