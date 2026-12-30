@@ -9,7 +9,7 @@
 # omarchy-shell.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-out=${1:-$here/assets}
+out=$(realpath -m -- "${1:-$here/assets}")
 for tool in qs ffmpeg ffprobe jq omarchy-shell; do
   command -v "$tool" >/dev/null || { echo "$tool is not installed" >&2; exit 1; }
 done
@@ -69,7 +69,11 @@ shoot() { # <dark|light> <theme>
   [[ -e $home/cache/omarchy-herdr/demo ]] || return 1
   "${private[@]}" KIND="$1" OUT="$tmp/new" QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=2 \
     timeout 60 qs -p "$app/capture.qml" > "$log" 2>&1 || { cat "$log" >&2; return 1; }
-  if grep -aE 'RangeError|TypeError|ReferenceError' "$log" >&2; then return 1; fi
+  # Any warning fails, but for the two that a window off screen always gives and
+  # two of the list's own, while its rows load; the sizes below catch a wrong layout.
+  if sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -aE '^ *(WARN|ERROR|FATAL)' | grep -avE \
+      'HYPRLAND_INSTANCE_SIGNATURE is unset|does not support setting window masks|@Card\.qml\[[0-9:]*\]: Binding loop detected for property "(interactive|height)"' >&2
+  then return 1; fi
 }
 shoot dark tokyo-night & dark=$!
 shoot light catppuccin-latte & light=$!
@@ -96,10 +100,18 @@ sed -i "s/^file 'frame/file 'canvas-frame/" list
 ff -f concat -safe 0 -i list -filter_complex '[0:v]fps=10,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle' -t "$total" -loop 0 menu.gif
 
 # All of it, of the right size, and an animation that moves; or nothing.
-for f in menu filter peek hosts menu-light hosts-light; do
+# The heights follow the layout: after a wanted change, look and correct them.
+while read -r f want; do
   s=$(size "$f.png") || fail "$f.png is missing"
-  [[ ${s%,*} == 1520 ]] || fail "$f.png is $s, not 1520 wide"
-done
+  [[ $s == "$want" ]] || fail "$f.png is $s, not $want"
+done <<'SIZES'
+menu 1520,1210
+filter 1520,634
+peek 1520,1522
+hosts 1520,634
+menu-light 1520,1210
+hosts-light 1520,634
+SIZES
 [[ $(size preview.png) == 1600,900 ]] || fail "preview.png has the wrong size"
 seconds=$(ffprobe -v error -show_entries format=duration -of csv=p=0 menu.gif)
 awk -v s="$seconds" 'BEGIN { exit !(s >= 12 && s <= 18) }' || fail "the animation takes $seconds seconds"

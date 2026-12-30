@@ -63,7 +63,9 @@ ShellRoot {
   function agent() { var a = card.panel.agentAt(card.panel.cursor); return a ? a.title : "" }
   function checked() {
     return view.activeFocus && !view.looking && view.queue.length === 0 && view.rows.length === 5
-      && ["workstation", "devbox", "old-server"].every(function (n) { return view.results[n] && view.results[n].state !== "testing" })
+      && view.results["workstation"].state === "ok" && view.results["workstation"].config === "ok"
+      && view.results["devbox"].state === "ok" && view.results["devbox"].config === "issues"
+      && view.results["old-server"].state === "down" && shownText("ssh login refused")
   }
   function hasSession(name) { return rows().some(function (s) { return s.name === name }) }
 
@@ -85,7 +87,7 @@ ShellRoot {
       add(function () { input.keyClick(Qt.Key_Tab) }, function () { return agent() === "Move the rate limiter to Redis" }, function () { frame(1.8) })
       add(function () { input.keyClick("/") }, function () { return card.hasKeys && !card.activeFocus }, function () { frame(0.6) })
       "api".split("").forEach(function (c, i) {
-        add(function () { input.keyClick(c) }, function () { return card.panel.filterText === "api".slice(0, i + 1) }, function () {
+        add(function () { input.keyClick(c) }, function () { return card.panel.filterText === "api".slice(0, i + 1) && (i < 2 || rows().length === 2 && shownText("3 of 9")) }, function () {
           if (i === 2) save("filter")
           frame(i === 2 ? 2 : 0.2)
         })
