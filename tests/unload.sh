@@ -32,13 +32,13 @@ wait
 FAKE
 chmod +x "$tmp/shell/bin/herdr-sessions" "$tmp/bin/hc"
 
-for c in 1 2 3 4 5 6 7; do
+for c in 1 2 3 4 5 6 7 8; do
   dir="$tmp/case$c"
   mkdir -p "$dir"
   case $c in
     1|2|3) echo '{"ok":false,"error":"focus boom"}' > "$dir/reply-focus-s1" ;;
     4) echo '{"ok":false,"error":"kill went wrong"}' > "$dir/reply-kill-s1" ;;
-    5) echo '{"ok":false,"changed":true,"cascade":[],"cascadeKey":"k2"}' > "$dir/reply-app-kill-p1" ;;
+    5|8) echo '{"ok":false,"changed":true,"cascade":[],"cascadeKey":"k2"}' > "$dir/reply-app-kill-p1" ;;
     7) echo '{"ok":false,"error":"orphan err"}' > "$dir/reply-focus-o"
        for x in x1 x2 x3; do echo "{\"ok\":true,\"note\":\"note-$x\"}" > "$dir/reply-focus-$x"; done ;;
   esac

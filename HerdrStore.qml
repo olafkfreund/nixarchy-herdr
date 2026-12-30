@@ -292,9 +292,10 @@ Singleton {
 
   // Quickshell reports a command that could not start only by `running`
   // going false, with neither stdout nor an exit: complete that run once, as
-  // a failure, or whatever waits on it waits for good.
+  // a failure, or whatever waits on it waits for good. An exit already in means
+  // it did start, and its output is still to come.
   function startFailed(proc) {
-    if (!proc.open) return
+    if (!proc.open || proc.gotExit) return
     finishRun(proc, JSON.stringify({ ok: false, error: "could not start herdr-sessions" }), -1)
   }
 
@@ -355,7 +356,11 @@ Singleton {
     var data = null
     try { data = JSON.parse(text) } catch (e) { data = null }
     if (data && data.ok === true && !(code > 0) && Array.isArray(data.sessions)) {
-      next[host] = data.sessions
+      // Only this machine's app-list makes desktop-app rows, whose keys act here.
+      // Empty rather than deleted, so a `__proto__` in the row cannot supply one.
+      next[host] = data.sessions.map(function (s) {
+        return Object.assign({}, s, { host: host, kind: "" })
+      })
       state[host] = data.sessions.some(function (s) { return s.running }) ? "ok" : "empty"
       if (data.missing === true) errors[host] = host + ": herdr is not installed"
     } else {

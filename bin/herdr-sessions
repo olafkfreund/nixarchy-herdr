@@ -130,9 +130,10 @@ valid_session_name() {
 
 # Pane ids are herdr's own - "w1:p2" - and come back from the panel the same
 # way session names do, so they get the same treatment: checked for shape
-# before they reach a command line, refused rather than repaired.
+# before they reach a command line, refused rather than repaired. herdr takes
+# no `--` before one, so it may not start with a dash.
 valid_pane_id() {
-  [[ "${1-}" =~ ^[A-Za-z0-9_-]{1,32}:[A-Za-z0-9_-]{1,32}$ ]]
+  [[ "${1-}" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]{0,31}:[A-Za-z0-9_-]{1,32}$ ]]
 }
 
 # A directory someone else can write to is a directory that can hand this
@@ -349,6 +350,15 @@ app_merge_jq=$(cat <<'JQ'
     elif machine == "" then .parent else "\(machine)/\(.parent)" end;
   def descend($children; $depth): if $depth == 0 then empty
     else ($children[.address] // [])[] | ., descend($children; $depth - 1) end;
+  # Everyone who ends with this agent, at any depth: `out` is both the answer
+  # and the queue, and `seen` ends a loop. Too slow to run for every agent.
+  def descendants($children):
+    {out: [.], seen: {(.address): true}, at: 0}
+    | until(.at >= (.out | length);
+        .out[.at].address as $addr | .at += 1
+        | reduce ($children[$addr] // [])[] as $c (.;
+            if .seen[$c.address] then . else .seen[$c.address] = true | .out += [$c] end))
+    | .out[1:][];
   def lineage($byaddr):
     reduce range(16) as $hop ([.];
       if .[-1].parentAddr == null or $byaddr[.[-1].parentAddr] == null or
@@ -369,8 +379,9 @@ app_merge_jq=$(cat <<'JQ'
       | . + {spaceId: ($src.labels["herdr.space"] // "_background"),
              spaceWhere: ($src.labels.where // "")})) as $withSpace
   | [$withSpace[] | select(.liveness == "live" and .state != null)
+    | select($targetAddr == "" or .address == $targetAddr)
     | . as $agent
-    | ([descend($children; 16) | select(.address != $agent.address) | {address, title}]
+    | ([if $targetAddr == "" then descend($children; 16) else descendants($children) end | select(.address != $agent.address) | {address, title}]
         | unique_by(.address)) as $cascade
     | . + {cascade: $cascade, cascadeKey: ($cascade | map(.address) | join(","))}
     | . + {displayStatus:
@@ -382,8 +393,7 @@ app_merge_jq=$(cat <<'JQ'
            elif .status.state == "done" and $attention[.address].word == "done" and
                 $attention[.address].seen == true then "idle"
            else .status.state end
-         else .status.state end)}]
-  | if $targetAddr == "" then . else map(select(.address == $targetAddr)) end as $agents
+         else .status.state end)}] as $agents
   | ($agents | group_by([.machine, .spaceId]) | map(
       . as $group | ($group[0]) as $first
       | ($group | sort_by(.address) | .[0:$agentCap] | map(
@@ -854,12 +864,14 @@ cmd_list_remote() {
   (( rc == 0 )) || die "$(ssh_reason "$rc" "$RUN_DIR/remote.err")"
   windows=$(window_map || true)
   # An error from there is shown only if it is one `list` itself can give.
+  # `kind` marks a desktop-app row, whose keys act through this machine's hc:
+  # not for another host to claim.
   jq -sce --arg host "$HOST" --rawfile windows <(printf '%s' "$windows") '
     ($windows | split("\n") | map(select(length > 0) | split("\t"))
       | map({key: .[0], value: .[1]}) | from_entries) as $win
     | if length == 1 and (.[0] | type) == "object" then .[0] else error("shape") end
     | if .ok == true and (.sessions | type) == "array" and all(.sessions[]; type == "object") then
-        .sessions |= map(.host = $host
+        .sessions |= map(del(.kind) | .host = $host
                          | .windowAddress = ($win[$host + "/" + .name] // ""))
       elif .ok == false and (.error | type) == "string" and (.error | test("\\A(jq is not installed"
           + "|could not make a temporary directory|could not reach herdr"
@@ -976,8 +988,8 @@ cmd_focus() {
 
   # No `--` before the pane id: herdr does not take one, and valid_pane_id has
   # already refused anything but two runs of letters, digits, dash and
-  # underscore around a colon - so nothing here can arrive looking like an
-  # option in the first place.
+  # underscore around a colon, and a dash in front - so nothing here can
+  # arrive looking like an option in the first place.
   local -a focus_cmd=(herdr)
   [[ $name == default ]] || focus_cmd+=(--session "$name")
   focus_cmd+=(agent focus "$pane")
@@ -1200,14 +1212,15 @@ cmd_prompt() {
     local remote
     # shellcheck disable=SC2016 # expanded by the remote bash, not here
     {
-      remote='t=$(cat); timeout 300 "$@" "$t" '"${wait_for[*]}"' & p=$!; trap "" PIPE; '
+      remote='t=$(cat); timeout -k 5 300 "$@" "$t" '"${wait_for[*]}"' & p=$!; trap "" PIPE; '
       remote+='while kill -0 "$p" 2>/dev/null; do '
       remote+='printf "\n" 2>/dev/null || { kill -TERM "$p"; break; }; sleep 1; done; wait "$p"'
     }
-    timeout 305 ssh "${SSH_OPTS[@]}" -- "$HOST" \
+    # Longer than the wait there and its KILL, so the answer comes from that side.
+    timeout -k 5 310 ssh "${SSH_OPTS[@]}" -- "$HOST" \
       "$(printf '%q ' bash -c "$remote" _ "${base[@]}" agent prompt "$pane")" <<<"$text" >/dev/null 2>&1 &
   else
-    timeout 300 "${base[@]}" agent prompt "$pane" "$text" "${wait_for[@]}" </dev/null >/dev/null 2>&1 &
+    timeout -k 5 300 "${base[@]}" agent prompt "$pane" "$text" "${wait_for[@]}" </dev/null >/dev/null 2>&1 &
   fi
   child=$!
   trap 'kill -TERM "$child" 2>/dev/null; exit 143' TERM INT HUP
@@ -1480,8 +1493,10 @@ app_start_window() {
   die "could not open herdr-app"
 }
 
+# Goes back and forth as one argument, which Linux limits to 128 KiB.
+CASCADE_KEY_CAP=65536
+
 valid_cascade_key() {
-  ! over_byte_cap "$1" 65536 || return 1
   [[ -z $1 ]] && return 0
   [[ $1 != ,* && $1 != *, && $1 != *,,* ]] || return 1
   local addr
@@ -1573,6 +1588,7 @@ cmd_app_kill() {
   local addr=${1-} key=${2-} fresh cascade current
   [[ $# == 2 ]] || die "kill needs an address and cascade key"
   valid_hc_address "$addr" || die "not an hc address"
+  over_byte_cap "$key" "$CASCADE_KEY_CAP" && die "too many agents to end at once"
   valid_cascade_key "$key" || die "not a cascade key"
   fresh=$(cmd_app_list --remote "$addr")
   [[ $(printf '%s' "$fresh" | jq -r '.ok') == true ]] || die "could not read herdr-core"
@@ -1580,6 +1596,9 @@ cmd_app_kill() {
     '[.sessions[].agentList[] | select(.pane == $addr) | .cascade][0] // empty')
   [[ -n $cascade ]] || die "could not find that agent"
   current=$(printf '%s' "$cascade" | jq -r 'map(.address) | join(",")')
+  over_byte_cap "$current" "$CASCADE_KEY_CAP" && die "too many agents to end at once"
+  # The list on screen stops at 16 levels and this one does not, so a deeper
+  # tree is asked about once more, with everyone named.
   if [[ $key != "$current" ]]; then
     printf '%s' "$cascade" | jq -c --arg key "$current" \
       '{ok:false, changed:true, cascade:., cascadeKey:$key}'

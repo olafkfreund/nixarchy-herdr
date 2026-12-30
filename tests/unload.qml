@@ -1,5 +1,5 @@
 // Session actions across a model being destroyed, run headless by
-// tests/unload.sh (one case per run, CASE=1..7) with a stub herdr-sessions.
+// tests/unload.sh (one case per run, CASE=1..8) with a stub herdr-sessions.
 // Exits 0 on success, 1 on the first failed assert. Every wait is bounded.
 import QtQuick
 import Quickshell
@@ -153,6 +153,26 @@ ShellRoot {
       })
       add("claim", function () { return m2.actionError !== "" }, function () {
         return check(m2.actionError === "could not start herdr-sessions", "got '" + m2.actionError + "'")
+      })
+    } else if (c === "8") {
+      // As 5, but the reply finds the menu closed and still loaded.
+      add("model", always, function () {
+        m = spawn(true, true)
+        m.appLaunch(["app-kill", "p1", "k1"], "kill", false, "k", true, { session: { name: "s" }, agent: { pane: "p1" } })
+        m.host.opened = false
+      })
+      add("reply", function () { return exists("marker-app-kill-p1") && !HerdrActions.slot(m.ownerToken, "kill").open }, function () {
+        if (!check(!m.confirmOpen, "a closed menu must not open the dialog")) return false
+        unload(m)
+        m2 = spawn(true, false)
+        m2.host.opened = true
+      })
+      add("the notice", function () { return m2.actionError !== "" }, function () {
+        if (!check(m2.actionError === "the agents to end changed; press the key again" && !m2.confirmOpen && pending("kill") === null,
+          "got '" + m2.actionError + "' confirmOpen=" + m2.confirmOpen)) return false
+        m2.host.opened = false
+        m2.host.opened = true
+        return check(m2.actionError === "", "the notice shows once, got '" + m2.actionError + "'")
       })
     } else if (c === "7") {
       // An orphaned menu run stays unclaimed while open bar models finish theirs.

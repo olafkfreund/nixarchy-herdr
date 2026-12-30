@@ -200,7 +200,7 @@ Item {
   // Pane ids are herdr's own opaque handles - "w1:p2" - and travel back out
   // as an argument the same way names do.
   function validPane(pane) {
-    return /^[A-Za-z0-9_-]{1,32}:[A-Za-z0-9_-]{1,32}$/.test(String(pane))
+    return /^[A-Za-z0-9_][A-Za-z0-9_-]{0,31}:[A-Za-z0-9_-]{1,32}$/.test(String(pane))
   }
 
   // The same fence as valid_hc_address in the script.
@@ -219,10 +219,24 @@ Item {
 
 
 
+  readonly property string changedNotice: "the agents to end changed; press the key again"
+  // What failed while a bar panel was closed, for its next opening; the menu's
+  // is in HerdrActions, because the menu can be unloaded before that.
+  property string pendingNotice: ""
+
   function onResult(kind, meta, result) {
     var action = kind === "kill" ? "kill" : meta.actionName
+    var changed = kind === "kill" && result.changed && meta.session && meta.agent
+    // Nobody sees an error or a dialog on a closed surface: keep it for the next opening.
+    if (!opened && !result.ok) {
+      if (remote) HerdrActions.keepForMenu(kind, meta, result)
+      else pendingNotice = (pendingNotice ? pendingNotice + "; " : "") + (changed ? changedNotice : result.error)
+      if (kind === "action") actionFinished(action, false)
+      HerdrStore.settle()
+      return
+    }
     // The cascade moved since it was shown: ask again with the new one.
-    if (kind === "kill" && result.changed && meta.session && meta.agent) {
+    if (changed) {
       confirmTarget = meta.session
       confirmAgent = Object.assign({}, meta.agent,
         { cascade: result.cascade, cascadeKey: result.cascadeKey })
@@ -250,7 +264,7 @@ Item {
       var item = taken[kind]
       if (!item) continue
       var message = kind === "kill" && item.result.changed && item.meta.session && item.meta.agent
-        ? "the agents to end changed; press the key again"
+        ? changedNotice
         : item.result.ok ? item.result.note : item.result.error
       if (message) errors.push(message)
     }
@@ -1105,6 +1119,8 @@ Item {
 
   function appKill(session, agent) {
     if (appRowNotLive(session)) return
+    // CASCADE_KEY_CAP in the script, which could not even start with a longer one.
+    if (String(agent.cascadeKey || "").length > 65536) { actionError = "too many agents to end at once"; return }
     appLaunch(["app-kill", agent.pane, String(agent.cascadeKey || "")], "kill", false,
               sessionKey(session), true, { session: session, agent: agent })
   }
@@ -1136,7 +1152,8 @@ Item {
   onOpenedChanged: {
     HerdrStore.setOpened(ownerToken, opened)
     if (opened) {
-      actionError = ""
+      actionError = pendingNotice
+      pendingNotice = ""
       if (remote) claimActions()
       // The list may still be the one from the last poll, so place the cursor
       // on what we know now and again when the fresh answer lands.
