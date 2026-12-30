@@ -743,20 +743,7 @@ Item {
     return row !== null && row.sessionIndex === sessionIndex
   }
 
-  // "default" is herdr's own name for the shared session, and it reads as a
-  // setting rather than a place. A numbered one is a Hyprland workspace,
-  // which is worth saying out loud.
-  function sessionLabel(session) {
-    if (!session) return ""
-    var label
-    if (session.isDefault) label = "Shared session"
-    else if (/^[0-9]+$/.test(session.name)) label = "Workspace " + session.name
-    else label = session.name
-    // Which machine it is on, said on the row itself rather than in a header
-    // above a group: the rows are already sorted host by host, and a header
-    // would have to live inside a delegate the bar panel shares.
-    return session.host ? session.host + "  \u00b7  " + label : label
-  }
+  function sessionLabel(session) { return HerdrStore.sessionLabel(session) }
 
   // What a host that did not fail is doing, in words.
   function hostWord(host) {
@@ -831,6 +818,7 @@ Item {
 
   // For `m`: only the menu connects it, because only the menu shows other hosts.
   signal hostsRequested()
+  signal settingsRequested()
 
   // An agent in the middle of something, or one herdr cannot read. Typing into
   // it interleaves with its own output, so the menu asks before sending.
@@ -915,12 +903,7 @@ Item {
   // so the same task moves left and right as it ticks over. Dropping any run
   // of leading symbols keeps the titles in one column; the status dot beside
   // them says the same thing without moving.
-  function cleanTitle(title) {
-    var s = String(title || "").trim()
-    // Only what herdr's spinners are made of, so a CJK or emoji title stays.
-    var stripped = s.replace(/^[\u2800-\u28FF\u2500-\u257F\u2733\u273B\u25CF\u25D0\u25D3\u25D1\u25D2\u2022 ]+/, "").trim()
-    return stripped !== "" ? stripped : s
-  }
+  function cleanTitle(title) { return HerdrStore.cleanTitle(title) }
 
   // Every agent, however many there are and wherever herdr keeps them: a pane
   // in a second tab counts the same as one sitting in front of you, and an
@@ -1029,7 +1012,7 @@ Item {
     if (errorText !== "") return errorText
     if (appError !== "") return appError
     if (!reachable) return "Could not reach herdr."
-    var file = remote ? hostsFileError : ""
+    var file = remote ? hostsFileError || HerdrStore.settingsError : ""
     if (hiddenSessions === 0) return file
     return hiddenSessions + " sessions not shown" + (file !== "" ? "; " + file : "")
   }
@@ -1062,7 +1045,7 @@ Item {
 
 
   function blinking(session, agent) {
-    if (!agent || root.attentionKey === "" || root.blinkExpired) return false
+    if (!agent || root.attentionKey === "" || root.blinkExpired || HerdrStore.still) return false
     return root.agentKey(session, agent.pane) === root.attentionKey
   }
 
@@ -1073,6 +1056,7 @@ Item {
   property bool textReading: true
   property bool textReadAgain: false
   property bool textMissing: false
+  property bool textWriting: false
   readonly property string textScalePath:
     (Quickshell.env("XDG_CACHE_HOME") || (Quickshell.env("HOME") + "/.cache"))
     + "/omarchy-herdr/text-scale"
@@ -1083,6 +1067,7 @@ Item {
   function setTextScale(value) {
     var v = Math.round(Math.max(0.8, Math.min(1.6, value)) * 10) / 10
     textScale = v
+    textWriting = true
     textFile.setText(String(v))
   }
   function textBigger() { setTextScale(textScale + 0.1) }
@@ -1091,9 +1076,16 @@ Item {
 
   // Anything that is not a number in range leaves the size as it is.
   function textFileChanged() {
+    // Quickshell drops a read asked for during a save; one follows the save.
+    if (textWriting) return
     if (textReading) { textReadAgain = true; return }
     textReading = true
     textFile.reload()
+  }
+  function textFileWritten() {
+    textWriting = false
+    textReading = false
+    Qt.callLater(textFileChanged)
   }
   function textFileLoaded(text) {
     textReading = false
@@ -1122,6 +1114,8 @@ Item {
     onLoaded: root.textFileLoaded(text())
     onLoadFailed: root.textFileLoaded(null)
     onFileChanged: root.textFileChanged()
+    onSaved: root.textFileWritten()
+    onSaveFailed: { root.textWriting = false; root.textReading = false }
   }
 
   // ---- herdr-core and herdr-app ----------------------------------------

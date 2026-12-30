@@ -20,9 +20,9 @@ for kind in shell nowatch; do
   dir=$tmp/$kind
   mkdir -p "$dir/bin"
   for d in "$shell"/*/; do ln -s "$d" "$dir/$(basename "$d")"; done
-  cp "$here"/{HerdrActions,HerdrModel,HerdrStore,ConfirmOverlay,Card,HostView,Menu}.qml "$here/qmldir" "$here/tests/host-view.qml" "$dir/"
+  cp "$here"/{HerdrActions,HerdrModel,HerdrStore,ConfirmOverlay,Card,HostView,SettingsView,Menu}.qml "$here/qmldir" "$here/tests/host-view.qml" "$dir/"
   printf '%s\n' "HerdrModel 1.0 HerdrModel.qml" "Card 1.0 Card.qml" "ConfirmOverlay 1.0 ConfirmOverlay.qml" \
-    "HostView 1.0 HostView.qml" "Menu 1.0 Menu.qml" >> "$dir/qmldir"
+    "HostView 1.0 HostView.qml" "SettingsView 1.0 SettingsView.qml" "Menu 1.0 Menu.qml" >> "$dir/qmldir"
   # A layer-shell window needs a Wayland desktop. A plain one stands in for it.
   replace "$dir/Menu.qml" '^  PanelWindow \{$' '  FloatingWindow { implicitWidth: 1000; implicitHeight: 620'
   replace "$dir/Menu.qml" '^    screen: root\.targetScreen$' ''

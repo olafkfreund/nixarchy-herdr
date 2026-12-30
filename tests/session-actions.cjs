@@ -31,6 +31,7 @@ const context = { root: { script: 'herdr-sessions' }, ownerToken: token, dismiss
                   settleTimer: { restart() {} }, actionFinished() {},
                   confirmAgent: null, appSessions: [], appHostSessions: [], appMachines: [], appStale: false,
                   appErrors: [], appErrorCount: 0, hostError: {}, hostsFileError: '', hostsMissing: false,
+                  settingsMissing: false, settingsError: '', settings: { notify: 'off', refresh: 'normal', motion: 'system' }, alertFor() {},
                   listed: true, appListed: true, herdrMissing: false,
                   hcAvailable: true, blockedCount: 0, doneCount: 0, workingCount: 0,
                   blinkTimer: { restart() {}, stop() {} }, textMissing: false,
@@ -1282,7 +1283,8 @@ console.log('PASS: the error line order, no destroy button on app rows, the i ke
     appBackoffMs: 2000, appBackoffCur: 0, appListRetries: 0,
     localSessions: [], hostNames: ['razer'], hostSessions: {}, hostState: {}, reachable: true, errorText: '',
     hiddenSessions: 0, attentionKey: '', blinkExpired: false, wantingBefore: {}, attentionPrimed: false,
-    hostError: {}, hostsMissing: false, hostReloads: 0 };
+    hostError: {}, hostsMissing: false, hostReloads: 0,
+    settingsMissing: false, settings: { notify: 'off', refresh: 'normal' }, alertFor() {} };
   store.hostsReload = () => { store.hostReloads++; };
   const timer = () => ({ running: false, starts: 0, start() { this.running = true; this.starts++; },
     restart() { this.running = true; this.starts++; }, stop() { this.running = false; } });

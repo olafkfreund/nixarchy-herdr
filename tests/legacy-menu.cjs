@@ -8,7 +8,7 @@ const vm = require('node:vm');
   const menu = fs.readFileSync(`${__dirname}/../Menu.qml`, 'utf8');
   const m = { Qt: { callLater() {} }, JSON };
   m.root = { inputMode: '', promptTarget: null, promptReply: '', promptConfirmOpen: false,
-             newPending: false, awaitingExit: false, newHost: '', opened: true, hostsOpen: false };
+             newPending: false, awaitingExit: false, newHost: '', opened: true, hostsOpen: false, settingsOpen: false };
   m.newField = { text: '', forceActiveFocus() {} };
   m.card = { forceActiveFocus() {} };
   m.hostView = { start() {}, stop() {}, forceActiveFocus() {} };
@@ -23,7 +23,7 @@ const vm = require('node:vm');
   vm.createContext(m);
   for (const name of ['beginInput', 'cancelInput', 'submitInput', 'submitNew', 'actionDone',
                       'targetStatus', 'submitPrompt', 'storePrompt', 'promptDone', 'replyExcerpt', 'close',
-                      'promptStartFailed', 'focusPage', 'closeHosts']) {
+                      'promptStartFailed', 'focusPage', 'closeHosts', 'closeSettings']) {
     const match = menu.match(new RegExp('  function ' + name + '\\([^]*?\\n  \\}'));
     assert.ok(match, `Missing Menu function: ${name}`);
     vm.runInContext(match[0], m);

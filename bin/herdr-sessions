@@ -249,7 +249,7 @@ demo_list() {
 {"name":"3","isDefault":false,"running":true,"readable":true,"version":"0.8.2","agents":1,"working":0,"blocked":1,"idle":0,"done":0,"workspaces":1,"projects":["billing-api"],"agentList":[{"title":"Drop the legacy invoice table","status":"blocked","pane":"w1:p1","tab":"Migration","seq":14}],"windowAddress":"0x2"},
 {"name":"5","isDefault":false,"running":true,"readable":true,"version":"0.8.2","agents":2,"working":0,"blocked":0,"idle":0,"done":2,"workspaces":1,"projects":["docs-site"],"agentList":[{"title":"Upgrade the search index","status":"done","pane":"w1:p1","tab":"Search","seq":12},{"title":"Fix the broken anchor links","status":"done","pane":"w1:p2","tab":"Anchors","seq":13}],"windowAddress":""},
 {"name":"9","isDefault":false,"running":false,"readable":false,"version":"","agents":0,"working":0,"blocked":0,"idle":0,"done":0,"workspaces":0,"projects":[],"agentList":[],"windowAddress":""}
-],"running":3,"agents":5,"blocked":1,"done":2,"working":1}
+],"running":3,"agents":5,"blocked":1,"done":2,"working":1,"demo":true}
 DEMO
 }
 
@@ -1990,7 +1990,7 @@ case "${1:-list}" in
     shift
     [[ -z $HOST ]] || die "app commands run locally"
     if demo_on; then
-      printf '{"ok":true,"error":"","sessions":[{"kind":"app","name":"website","host":"","spaceId":"demo","running":true,"readable":true,"stale":false,"agents":1,"blocked":0,"done":0,"working":1,"hiddenAgents":0,"agentList":[{"title":"Try three layouts for the start page","status":"working","kind":null,"pane":"t1","tab":"","seq":0,"cascade":[],"cascadeKey":""}],"projects":[],"windowAddress":""}],"windowOpen":false,"machines":[],"appErrors":[],"appErrorCount":0}\n'
+      printf '{"ok":true,"error":"","sessions":[{"kind":"app","name":"website","host":"","spaceId":"demo","running":true,"readable":true,"stale":false,"agents":1,"blocked":0,"done":0,"working":1,"hiddenAgents":0,"agentList":[{"title":"Try three layouts for the start page","status":"working","kind":null,"pane":"t1","tab":"","seq":0,"cascade":[],"cascadeKey":""}],"projects":[],"windowAddress":""}],"windowOpen":false,"machines":[],"appErrors":[],"appErrorCount":0,"demo":true}\n'
     else cmd_app_list "${1-}"; fi ;;
   app-focus|app-prompt|app-interrupt|app-kill|app-new)
     action=${1#app-}; shift

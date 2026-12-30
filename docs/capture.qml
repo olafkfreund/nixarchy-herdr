@@ -95,6 +95,10 @@ ShellRoot {
       add(function () { input.keyClick(Qt.Key_Return) }, function () { return card.activeFocus }, null)
     }
     add(function () { input.keyClick("m") }, checked, function () { save("hosts" + suffix); if (dark) frame(3.6) })
+    if (dark) {
+      add(function () { input.keyClick(Qt.Key_Escape) }, function () { return card.activeFocus }, null)
+      add(function () { input.keyClick(",") }, function () { return !card.visible && shownText("Notifications") }, function () { save("settings") })
+    }
     timer.running = true
   }
   function shownText(part) {
@@ -103,5 +107,7 @@ ShellRoot {
 
   FileView { id: list; path: shell.dark ? shell.dir + "frames" : ""; blockWrites: true; printErrors: false }
   Menu { id: menu }
+  // A bar beside it, as on a desktop: the settings page says when there is none.
+  HerdrModel { remote: false }
   Timer { id: timer; interval: 30; repeat: true; onTriggered: shell.tick() }
 }

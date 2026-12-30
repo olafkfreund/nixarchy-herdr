@@ -246,7 +246,7 @@ console.log('PASS: no column cursor, no Qt.darker, ConfirmOverlay exists');
 {
   const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
   const src = fs.readFileSync(`${__dirname}/../HerdrModel.qml`, 'utf8');
-  const ctx = { Qt: { callLater: (f) => f() }, textReading: true, textReadAgain: false, applied: [], reloads: 0,
+  const ctx = { Qt: { callLater: (f) => f() }, textReading: true, textReadAgain: false, textWriting: false, applied: [], reloads: 0,
     textFile: { reload() { ctx.reloads++ } }, applyTextScale(t) { ctx.applied.push(t) } };
   vm.createContext(ctx);
   for (const n of ['textFileChanged', 'textFileLoaded'])
