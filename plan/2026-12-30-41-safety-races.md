@@ -232,6 +232,16 @@ Revert the merge commit. No stored data or file format changes.
 - 3: `bash tests/herdr-sessions.sh`, case 110 → 6 ok
 - 4 red: `bash tests/herdr-sessions.sh`, case 111 with the script of step 3 → 6 of 13 FAIL, "nothing was ended before that" among them
 - 4: `bash tests/herdr-sessions.sh`, case 111 → 13 ok
+- 5: `bash tests/herdr-sessions.sh`, in seven parts at once → 375 ok, 0 FAIL
+- 5: `for f in tests/*.cjs; do node "$f" || exit 1; done` → exit 0
+- 5: `tests/qml-load.sh`, `shared-store.sh`, `unload.sh`, `explain.sh`, `text-scale.sh`, `app-subscription.sh` → exit 0 each
+- 5: `shellcheck bin/herdr-sessions bin/herdr-menu-keys tests/herdr-sessions.sh` → clean
+- O1: `bash tests/herdr-sessions.sh`, case 108, and `node tests/session-actions.cjs` → pass
+- O2: `bash tests/herdr-sessions.sh`, case 109, and `node tests/session-actions.cjs` → pass
+- O3: `node tests/session-actions.cjs` → pass
+- O4: `node tests/session-actions.cjs` and `bash tests/unload.sh`, case 8 → pass
+- O5: `bash tests/herdr-sessions.sh`, case 110 → pass
+- O6: `bash tests/herdr-sessions.sh`, case 111 → pass
 
 ## Review triage
 

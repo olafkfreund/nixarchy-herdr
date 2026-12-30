@@ -160,7 +160,9 @@ Agents run by the herdr desktop app (herdr-core, through `hc`) show up too.
 - **Done and seen** follow the app window's attention: a finished agent you
   have already looked at reads as idle.
 - **`i`** interrupts the agent. **`K`** ends it, and the confirmation names
-  every sub-agent that ends with it.
+  every sub-agent that ends with it. If there are more than it showed, for
+  example in a tree deeper than 16 levels, nothing is ended and it asks again
+  with all of them.
 - It never closes a space or stops the core.
 - **Remote agents** come from `hc machine ls`, in the menu only.
 - **Machines with only `hc`** (no herdr sessions) work.

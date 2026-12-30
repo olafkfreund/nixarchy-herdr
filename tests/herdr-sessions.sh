@@ -1768,6 +1768,7 @@ chain() { # <agents> [last one's child]: t1 > t2 > ... , each ending with the on
     status: {state: "working", kind: null}, parent: (if . == 1 then (if $loop == "" then null else $loop end) else "t\(. - 1)" end),
     die_with_parent: true, labels: {"herdr.space": "sp"}, title: "agent \(.)", argv: [], status_ms: 1}]}'
 }
+# shellcheck disable=SC2317,SC2329 # called through check; older shellcheck says SC2317
 no_kill() { ! grep -qxF 'hc-call kill' "$FAKE_LOG"; }
 reset
 FAKE_HC_SNAPSHOT=$(chain 21)
