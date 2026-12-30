@@ -292,9 +292,10 @@ Singleton {
 
   // Quickshell reports a command that could not start only by `running`
   // going false, with neither stdout nor an exit: complete that run once, as
-  // a failure, or whatever waits on it waits for good.
+  // a failure, or whatever waits on it waits for good. An exit already in means
+  // it did start, and its output is still to come.
   function startFailed(proc) {
-    if (!proc.open) return
+    if (!proc.open || proc.gotExit) return
     finishRun(proc, JSON.stringify({ ok: false, error: "could not start herdr-sessions" }), -1)
   }
 

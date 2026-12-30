@@ -20,7 +20,7 @@ const actionsSource = fs.readFileSync(`${__dirname}/../HerdrActions.qml`, 'utf8'
 const token = { remote: true };
 const actions = { owners: [], unclaimed: { menu: { action: null, kill: null } }, release() {} };
 vm.createContext(actions);
-for (const name of ['entry', 'slot', 'start', 'storeResult', 'startFailed', 'parseResult', 'finishRun', 'claimMenu']) {
+for (const name of ['entry', 'slot', 'start', 'storeResult', 'startFailed', 'parseResult', 'finishRun', 'keepForMenu', 'claimMenu']) {
   const match = actionsSource.match(new RegExp('  function ' + name + '\\([^]*?\\n  \\}'));
   assert.ok(match, `Missing HerdrActions function: ${name}`);
   vm.runInContext(match[0], actions);
@@ -50,6 +50,7 @@ context.HerdrActions = {
   start: (...args) => actions.start(...args),
   slot: (...args) => actions.slot(...args),
   claimMenu: () => actions.claimMenu(),
+  keepForMenu: (...args) => actions.keepForMenu(...args),
 };
 for (const [prop, kind] of [['actionProc', 'action'], ['killProc', 'kill']]) {
   Object.defineProperty(context, prop, {
@@ -589,6 +590,76 @@ for (const [pane, good] of [['-h:1', false], ['--help:1', false], ['-x:p1', fals
   assert.deepEqual(Array.from(context.actionProc.command), ['herdr-sessions', 'open', 'a'], 'a refused pane opens its session');
 }
 console.log('PASS: a pane id cannot start like an option');
+
+// #41: the orders Quickshell gives, and an exit that comes first. "stopped" is
+// the runningChanged that calls startFailed.
+for (const kind of ['list', 'applist', 'host']) {
+  for (const order of [['out', 'exit', 'stopped'], ['exit', 'out', 'stopped'], ['exit', 'stopped', 'out'], ['stopped', 'stopped']]) {
+    fresh();
+    const got = [];
+    context.complete = (k, out, code) => got.push([k, out, code]);
+    const proc = { kind, open: true };
+    for (const signal of order) {
+      if (signal === 'stopped') context.startFailed(proc);
+      else context.storeResult(proc, signal, signal === 'out' ? '{"ok":true}' : 0);
+    }
+    assert.equal(got.length, 1, `${kind} completes once, order ${order}`);
+    if (order.includes('exit')) assert.deepEqual(got[0], [kind, '{"ok":true}', 0], `${kind} is a good result, order ${order}`);
+    else assert.match(got[0][1], /could not start/, `${kind} never started`);
+  }
+}
+console.log('PASS: a poll that exits before its output is not a failed start');
+
+// #41: a kill reply that says the agents changed, by the state of the surface.
+{
+  const opening = modelSource.match(/  onOpenedChanged: \{\n([^]*?)\n  \}/);
+  assert.ok(opening, 'Missing onOpenedChanged');
+  const notice = modelSource.match(/readonly property string changedNotice: "([^"]+)"/);
+  assert.equal(notice && notice[1], 'the agents to end changed; press the key again');
+  const row = { kind: 'app', name: 's', host: '', spaceId: 'sp1', running: true, agentList: [{ pane: 't1', cascadeKey: '' }] };
+  const reply = '{"ok":false,"changed":true,"cascade":[{"address":"t2","title":"x"}],"cascadeKey":"t2"}';
+  let cards = 0, settled = 0;
+  const kept = { settle: context.settle, appRunList: context.appRunList };
+  const setup = (remote, opened) => {
+    fresh();
+    cards = settled = 0;
+    Object.assign(context, { remote, opened, changedNotice: notice[1], pendingNotice: '',
+                             setOpened() {}, activeCard: { beginConfirm() { cards++; }, endConfirm() {} },
+                             settle() { settled++; }, appRunList() {} });
+    context.appKill(row, row.agentList[0]);
+    assert.equal(context.killProc.running, true);
+  };
+  const open = (state) => { context.opened = state; vm.runInContext(`(() => {${opening[1]}\n})()`, context); };
+  for (const remote of [true, false]) {
+    const where = remote ? 'menu' : 'panel';
+    setup(remote, true);
+    open(false);
+    finish(context.killProc, reply, 0);
+    assert.equal(context.confirmOpen, false, `${where}: no dialog while closed`);
+    assert.equal(context.confirmTarget, null);
+    assert.equal(cards, 0, `${where}: no card takes the focus`);
+    assert.equal(settled, 1, `${where}: the list is read again`);
+    open(true);
+    assert.equal(context.actionError, notice[1], `${where}: opening says why`);
+    open(false); open(true);
+    assert.equal(context.actionError, '', `${where}: once`);
+    // Open, which a pinned panel is as well: the dialog comes back.
+    setup(remote, true);
+    finish(context.killProc, reply, 0);
+    assert.equal(context.confirmOpen, true, `${where}: the dialog opens while open`);
+    assert.equal(context.confirmAgent.cascadeKey, 't2');
+    assert.equal(cards, 1);
+    assert.equal(context.pendingNotice, '');
+  }
+  // Another error is waiting for the menu as well.
+  setup(true, false);
+  finish(context.killProc, reply, 0);
+  actions.keepForMenu('action', { actionName: 'open' }, { ok: false, error: 'boom' });
+  open(true);
+  assert.equal(context.actionError, 'boom; ' + notice[1]);
+  Object.assign(context, kept, { activeCard: null });
+}
+console.log('PASS: a changed kill opens no dialog on a closed surface, and the next opening says so');
 
 // #42: the hosts file, through what the FileView calls.
 {

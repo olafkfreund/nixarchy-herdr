@@ -222,6 +222,9 @@ None yet.
 - 1 red: `bash tests/herdr-sessions.sh`, cases 108-109 with the old script → 37 of 40 FAIL
 - 1: `bash tests/herdr-sessions.sh`, cases 108-109 → 40 ok
 - 1: `node tests/session-actions.cjs` and `node tests/legacy-menu.cjs` → exit 0
+- 2 red: `node tests/session-actions.cjs` → "list is a good result, order exit,stopped,out"; "menu: no dialog while closed"
+- 2 red: `bash tests/unload.sh` → "FAIL case 8: a closed menu must not open the dialog"
+- 2: `node tests/session-actions.cjs`, `bash tests/unload.sh` and `bash tests/shared-store.sh` → exit 0
 
 ## Review triage
 

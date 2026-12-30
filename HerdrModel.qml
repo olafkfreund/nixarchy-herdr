@@ -219,10 +219,22 @@ Item {
 
 
 
+  readonly property string changedNotice: "the agents to end changed; press the key again"
+  // A bar panel's notice for its next opening; the menu's is in HerdrActions,
+  // because the menu can be unloaded before it opens again.
+  property string pendingNotice: ""
+
   function onResult(kind, meta, result) {
     var action = kind === "kill" ? "kill" : meta.actionName
     // The cascade moved since it was shown: ask again with the new one.
     if (kind === "kill" && result.changed && meta.session && meta.agent) {
+      // Not on a closed surface: the dialog would wait there unseen.
+      if (!opened) {
+        if (remote) HerdrActions.keepForMenu(kind, meta, result)
+        else pendingNotice = changedNotice
+        HerdrStore.settle()
+        return
+      }
       confirmTarget = meta.session
       confirmAgent = Object.assign({}, meta.agent,
         { cascade: result.cascade, cascadeKey: result.cascadeKey })
@@ -250,7 +262,7 @@ Item {
       var item = taken[kind]
       if (!item) continue
       var message = kind === "kill" && item.result.changed && item.meta.session && item.meta.agent
-        ? "the agents to end changed; press the key again"
+        ? changedNotice
         : item.result.ok ? item.result.note : item.result.error
       if (message) errors.push(message)
     }
@@ -1136,7 +1148,8 @@ Item {
   onOpenedChanged: {
     HerdrStore.setOpened(ownerToken, opened)
     if (opened) {
-      actionError = ""
+      actionError = pendingNotice
+      pendingNotice = ""
       if (remote) claimActions()
       // The list may still be the one from the last poll, so place the cursor
       // on what we know now and again when the fresh answer lands.

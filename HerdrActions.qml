@@ -128,12 +128,15 @@ Singleton {
     proc.meta = ({})
     var pair = entry(proc.owner)
     if (pair && pair.alive) finished(proc.owner, proc.kind, meta, result)
-    else if (pair && pair.remote) {
-      var menu = { action: unclaimed.menu.action, kill: unclaimed.menu.kill }
-      menu[proc.kind] = { meta: meta, result: result }
-      unclaimed = { menu: menu }
-    }
+    else if (pair && pair.remote) keepForMenu(proc.kind, meta, result)
     if (pair) release(pair)
+  }
+
+  // For the next menu that opens: the one that asked is closed or gone.
+  function keepForMenu(kind, meta, result) {
+    var menu = { action: unclaimed.menu.action, kill: unclaimed.menu.kill }
+    menu[kind] = { meta: meta, result: result }
+    unclaimed = { menu: menu }
   }
 
   function claimMenu() {
