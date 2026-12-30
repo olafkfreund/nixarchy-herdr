@@ -1013,14 +1013,47 @@ cmd_focus() {
   printf '{"ok":true}\n'
 }
 
+# Text from another program, made safe to show.
+# shellcheck disable=SC2016 # jq variables, not shell ones
+TEXT_JQ='
+  def clean: explode | map(select(. == 10 or (. >= 32 and . != 127 and (. < 128 or . > 159)))) | implode;
+  def str: if type == "string" then . elif . == null then "" else tojson end;
+  def cut($n): if length > $n then .[:$n - 1] + "…" else . end;
+'
+
+# herdr_capture <what> <byte cap> <command...>: runs a read-only herdr command
+# here or on the host, into $RUN_DIR/<what>.out and .err. Its exit status is in
+# CAPTURE_RC; a timeout and an unreachable host end here.
+herdr_capture() {
+  local what=$1 cap=$2 err="$RUN_DIR/$1.err" raw="$RUN_DIR/$1.out" rc=0 efd epid i
+  shift 2
+  # stderr keeps its first 2 KiB while the command runs and the rest is drained,
+  # so a noisy herdr can neither fill the disk nor die on a closed pipe.
+  exec {efd}> >(head -c 2048 > "$err"; cat > /dev/null)
+  epid=$!
+  # stdout goes to a file, not a variable: a substitution drops trailing
+  # newlines, and the size check must see every byte. The extra byte reveals
+  # an oversized answer even when head closes the pipe on the server.
+  if [[ -n $HOST ]]; then
+    (ssh_run "$(printf '%q ' "$@")" 4 </dev/null 2>&"$efd" |
+      head -c "$((cap + 1))" > "$raw"; exit "${PIPESTATUS[0]}") || rc=$?
+  else
+    (bounded 4 "$@" </dev/null 2>&"$efd" |
+      head -c "$((cap + 1))" > "$raw"; exit "${PIPESTATUS[0]}") || rc=$?
+  fi
+  exec {efd}>&-
+  # A straggler still holding stderr must not hang this: wait at most 1 s.
+  for ((i = 0; i < 20; i++)); do kill -0 "$epid" 2>/dev/null || break; sleep 0.05; done
+  timed_out "$rc" && die "timed out: $what"
+  (( rc == 255 )) && [[ -n $HOST ]] && die "$HOST is unreachable"
+  CAPTURE_RC=$rc
+}
+
 # Why herdr thinks an agent is in its state: the rule that matched and the
 # screen text it matched on. Read-only. The screen text is the agent's own
 # terminal, so it is cleaned and cut here, in jq, before anything shows it.
 # shellcheck disable=SC2016 # jq variables, not shell ones
-EXPLAIN_JQ='
-  def clean: explode | map(select(. == 10 or (. >= 32 and . != 127 and (. < 128 or . > 159)))) | implode;
-  def str: if type == "string" then . elif . == null then "" else tojson end;
-  def cut($n): if length > $n then .[:$n - 1] + "…" else . end;
+EXPLAIN_JQ=$TEXT_JQ'
   def lines8: (split("\n")) as $l | if ($l | length) > 8 then ($l[:8] | join("\n")) + "…" else . end;
   if length != 1 or (.[0] | type) != "object" then error("shape") else .[0] end
   | if has("error") then
@@ -1049,26 +1082,9 @@ cmd_explain() {
   local -a cmd=(herdr)
   [[ $name == default ]] || cmd+=(--session "$name")
   cmd+=(agent explain --json "$pane")
-  local err="$RUN_DIR/explain.err" raw="$RUN_DIR/explain.out" rc=0 res efd epid i
-  # stderr keeps its first 2 KiB while the command runs and the rest is drained,
-  # so a noisy herdr can neither fill the disk nor die on a closed pipe.
-  exec {efd}> >(head -c 2048 > "$err"; cat > /dev/null)
-  epid=$!
-  # stdout goes to a file, not a variable: a substitution drops trailing
-  # newlines, and the size check must see every byte. The extra byte reveals
-  # an oversized answer even when head closes the pipe on the server.
-  if [[ -n $HOST ]]; then
-    (ssh_run "$(printf '%q ' "${cmd[@]}")" 4 </dev/null 2>&"$efd" |
-      head -c "$((EXPLAIN_BYTE_CAP + 1))" > "$raw"; exit "${PIPESTATUS[0]}") || rc=$?
-  else
-    (bounded 4 "${cmd[@]}" </dev/null 2>&"$efd" |
-      head -c "$((EXPLAIN_BYTE_CAP + 1))" > "$raw"; exit "${PIPESTATUS[0]}") || rc=$?
-  fi
-  exec {efd}>&-
-  # A straggler still holding stderr must not hang this: wait at most 1 s.
-  for ((i = 0; i < 20; i++)); do kill -0 "$epid" 2>/dev/null || break; sleep 0.05; done
-  timed_out "$rc" && die "timed out: explain"
-  (( rc == 255 )) && [[ -n $HOST ]] && die "$HOST is unreachable"
+  local err="$RUN_DIR/explain.err" raw="$RUN_DIR/explain.out" rc res
+  herdr_capture explain "$EXPLAIN_BYTE_CAP" "${cmd[@]}"
+  rc=$CAPTURE_RC
   # stderr is read only for herdr's own error object (its message, cleaned and
   # cut by jq) and to tell an old herdr apart; nothing else from it is shown.
   if (( rc != 0 )) && head -c 2048 "$err" 2>/dev/null |
@@ -1084,6 +1100,39 @@ cmd_explain() {
   fi
   [[ -n $res ]] || die "unexpected output from herdr"
   printf '%s\n' "$res"
+}
+
+# The end of an agent's screen, for a look without going there. Only reads: a
+# finished agent stays "done", which focusing it would end.
+PEEK_LINES=40
+# shellcheck disable=SC2016 # jq variables, not shell ones
+PEEK_JQ=$TEXT_JQ'
+  clean | split("\n") | map(sub(" +$"; "")) | join("\n") | sub("\n+$"; "")
+  | split("\n") | .[-$lines:] | join("\n")
+  | {ok: true, output: (if length > 8000 then "…" + .[-7999:] else . end)}'
+
+peek_answer() { # <file with the screen>
+  jq -Rsc --argjson lines "$PEEK_LINES" "$PEEK_JQ" < "$1" || die "could not read that agent"
+}
+
+demo_peek() {
+  printf '%s\n' '{"ok":true,"output":"I changed two files:\n  src/<b>x</b>.rs\n  src/main.rs\n\nAll 212 tests pass. Shall I open a pull request?"}'
+}
+
+cmd_peek() {
+  local name="${1-}" pane="${2-}" message
+  valid_session_name "$name" || die "not a session name"
+  valid_pane_id "$pane" || die "not a pane id"
+  run_dir_init || die "could not make a temporary directory"
+  local -a cmd=(herdr)
+  [[ $name == default ]] || cmd+=(--session "$name")
+  herdr_capture peek "$SNAPSHOT_BYTE_CAP" "${cmd[@]}" agent read "$pane" --source recent --lines "$PEEK_LINES"
+  (( $(wc -c < "$RUN_DIR/peek.out") > SNAPSHOT_BYTE_CAP )) && die "unexpected output from herdr"
+  if (( CAPTURE_RC != 0 )); then
+    message=$(jq -r "$TEXT_JQ"'(.error.message? // "") | str | clean | cut(200)' "$RUN_DIR/peek.err" 2>/dev/null) || message=
+    die "${message:-could not read that agent}"
+  fi
+  peek_answer "$RUN_DIR/peek.out"
 }
 
 # ------------------------------------------------------------ new session
@@ -1415,7 +1464,7 @@ hc_call() {
     die "hc answered with too much to read safely"
   timed_out "$rc" && die "timed out: $action"
   if (( rc != 0 )); then
-    err=$(head -c 4096 "$RUN_DIR/hc-error" | jq -r '.error.message // empty' 2>/dev/null) || true
+    err=$(head -c 4096 "$RUN_DIR/hc-error" | jq -r "$TEXT_JQ"'(.error.message // "") | str | clean | cut(200)' 2>/dev/null) || true
     die "${err:-herdr-core could not $action}"
   fi
 }
@@ -1572,6 +1621,13 @@ cmd_app_prompt() {
        else ($send[0].wait.status // "idle") end), output:$output}'
 }
 
+cmd_app_peek() {
+  local addr=${1-}
+  valid_hc_address "$addr" || die "not an hc address"
+  hc_call read 4 read --lines "$PEEK_LINES" "$addr"
+  peek_answer "$RUN_DIR/hc-out"
+}
+
 cmd_app_interrupt() {
   local addr=${1-} out
   valid_hc_address "$addr" || die "not an hc address"
@@ -1672,6 +1728,11 @@ case "${1:-list}" in
     if demo_on; then
       printf '%s\n' '{"ok":true,"agent":"claude","state":"blocked","rule":"permission_prompt","region":"prompt_box_body","evidence":"Allow edit to src/<b>x</b>.rs?\n1. Yes\n2. No","note":""}'
     else cmd_explain "${1-}" "${2-}"; fi ;;
+  peek) shift; if demo_on; then demo_peek; else cmd_peek "${1-}" "${2-}"; fi ;;
+  app-peek)
+    shift
+    [[ -z $HOST ]] || die "app commands run locally"
+    if demo_on; then demo_peek; else cmd_app_peek "${1-}"; fi ;;
   new) shift; if demo_on; then printf '{"ok":true}\n'; else cmd_new "${1-}" "${2-}"; fi ;;
   prompt) shift; if demo_on; then printf '{"ok":true}\n'; else cmd_prompt "${1-}" "${2-}"; fi ;;
   kill|delete)

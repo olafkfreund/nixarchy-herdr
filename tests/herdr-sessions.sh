@@ -80,6 +80,7 @@ case "$1 ${2-}" in
     printf '{"result":{"agent":{"pad":"%s","agent_status":"%s"}}}\n' "$pad" "${FAKE_AGENT_STATUS:-idle}" ;;
   "agent read")
     sleep "${FAKE_READ_SLEEP:-0}" >/dev/null 2>&1
+    if [[ -n ${FAKE_READ_RC-} ]]; then printf '%s' "${FAKE_READ_ERR-}" >&2; exit "$FAKE_READ_RC"; fi
     if [[ -n ${FAKE_SCREEN_BYTES-} ]]; then
       head -c "$FAKE_SCREEN_BYTES" /dev/zero | tr '\0' x
       printf '%s' "${FAKE_SCREEN_SUFFIX-}"
@@ -155,9 +156,10 @@ if [[ $1 != events && $1 != machine ]]; then
   rc_var="FAKE_HC_${cmd}_RC"
   out_var="FAKE_HC_${cmd}_OUT"
   if [[ ${!rc_var:-0} != 0 ]]; then
-    printf '{"error":{"kind":"blocked","message":"hc %s refused","hint":"retry"}}\n' "$1" >&2
+    printf '{"error":{"kind":"blocked","message":"%s","hint":"retry"}}\n' "${FAKE_HC_MESSAGE:-hc $1 refused}" >&2
     exit "${!rc_var}"
   fi
+  [[ -z ${FAKE_HC_OUT_BYTES-} ]] || head -c "$FAKE_HC_OUT_BYTES" /dev/zero | tr '\0' x
   printf '%s\n' "${!out_var-}"
   exit
 fi
@@ -302,7 +304,7 @@ reset() {
     FAKE_APP_DO_ERROR FAKE_APP_DO_ERROR_ONCE FAKE_APP_PIDS \
     FAKE_HC_IDLE FAKE_HC_READ_SLEEP FAKE_CLIENTS_FAIL FAKE_APP_STATUS_FAIL FAKE_APP_COMM \
     FAKE_EXPLAIN FAKE_EXPLAIN_ERR FAKE_EXPLAIN_ERR_BYTES FAKE_EXPLAIN_NL FAKE_EXPLAIN_RC FAKE_EXPLAIN_SLEEP FAKE_EXPLAIN_BYTES \
-    FAKE_LOG_STDIN FAKE_SSH_RC
+    FAKE_LOG_STDIN FAKE_SSH_RC FAKE_READ_RC FAKE_READ_ERR FAKE_HC_MESSAGE FAKE_HC_OUT_BYTES
   mkdir -p "$HOME/.config/herdr-app"
   rm -f -- "$HOME/.config/herdr-app/view.json"
   export FAKE_HC_SNAPSHOT='{"seq":1,"terminals":[]}'
@@ -1809,5 +1811,86 @@ out=$("$script" app-kill a-machine-with-a-long-name/t0 "$(jq -nr '[range(9500) |
 check "111 a key too long to take" error_is "too many agents to end at once"
 check "111 too many: nothing ended" no_kill
 unset FAKE_HC_SNAPSHOT_FILE
+
+# Case 112: peek. One read, nothing else, and the end of the screen as clean text.
+# shellcheck disable=SC2317,SC2329 # called through check
+herdr_got() { diff <(printf '%s\n' "$@") <(grep -v '^ssh-pid\|^hc-pid\|^hc-call' "$FAKE_LOG") >/dev/null; }
+reset
+out=$(FAKE_SCREEN=$'hello\nworld' "$script" peek s1 w1:p1)
+check "112 local" jq -e '. == {ok: true, output: "hello\nworld"}' <<<"$out"
+check "112 local: one read and nothing else" herdr_got --session s1 agent read w1:p1 --source recent --lines 40
+reset
+"$script" peek default w1:p1 >/dev/null
+check "112 default session has no --session" herdr_got agent read w1:p1 --source recent --lines 40
+reset
+out=$(FAKE_SSH_RUN=1 "$script" --host h1 peek s1 w1:p1)
+check "112 remote" jq -e '.output == "screen"' <<<"$out"
+check "112 remote went through ssh" grep -qxF h1 "$FAKE_LOG"
+check "112 remote: one herdr command" test "$(grep -cxF read "$FAKE_LOG")" = 1
+for addr in t1 razer/t2; do
+  reset
+  out=$("$script" app-peek "$addr")
+  check "112 app $addr" jq -e '. == {ok: true, output: "screen"}' <<<"$out"
+  check "112 app $addr: the arguments" diff <(printf '%s\0' read --lines 40 "$addr") "$FAKE_HC_ARGS.read"
+  check "112 app $addr: one hc command" test "$(grep -c '^hc-pid' "$FAKE_LOG")" = 1
+done
+
+reset
+many=$(for ((i = 1; i <= 60; i++)); do printf 'line %s   \n' "$i"; done; printf '\n   \n\n')
+want='(.output | split("\n")) == [range(21; 61) | "line \(.)"]'
+out=$(FAKE_SCREEN=$many "$script" peek s1 w1:p1)
+check "112 the last 40 lines, without padding" jq -e "$want" <<<"$out"
+out=$(FAKE_HC_READ_OUT=$many "$script" app-peek t1)
+check "112 app: the last 40 lines, without padding" jq -e "$want" <<<"$out"
+out=$(FAKE_SCREEN=$'\e[31mred\e[0m\a ok\r\nnext <b>\u009b x' "$script" peek s1 w1:p1)
+check "112 control characters dropped, the rest as it was" jq -e '.output == "[31mred[0m ok\nnext <b> x"' <<<"$out"
+out=$(FAKE_SCREEN_BYTES=9000 FAKE_SCREEN_SUFFIX=end "$script" peek s1 w1:p1)
+check "112 a long screen keeps its end" jq -e '(.output | length) == 8000 and (.output | startswith("…") and endswith("xend"))' <<<"$out"
+for screen in '' $'  \n\n  '; do
+  out=$(FAKE_SCREEN=$screen "$script" peek s1 w1:p1)
+  check "112 empty screen" jq -e '. == {ok: true, output: ""}' <<<"$out"
+done
+
+reset
+out=$(FAKE_SCREEN_BYTES=2200000 "$script" peek s1 w1:p1)
+check "112 too much is an error, not a shortened text" error_is "unexpected output from herdr"
+out=$(FAKE_HC_OUT_BYTES=2200000 "$script" app-peek t1)
+check "112 app: too much is an error" error_is "hc answered with too much to read safely"
+out=$(FAKE_READ_RC=1 FAKE_READ_ERR='{"error":{"code":"agent_not_found","message":"agent target w1:p9 not found"}}' "$script" peek s1 w1:p9)
+check "112 herdr's own error" error_is "agent target w1:p9 not found"
+out=$(FAKE_READ_RC=3 FAKE_READ_ERR=SECRET-STDERR "$script" peek s1 w1:p1)
+check "112 any other failure" error_is "could not read that agent"
+out=$(FAKE_SSH_RC=255 "$script" --host h1 peek s1 w1:p1)
+check "112 unreachable" error_is "h1 is unreachable"
+out=$(FAKE_HC_READ_RC=3 FAKE_HC_MESSAGE="\\u001b[31m$(printf 'x%.0s' {1..300})" "$script" app-peek t1)
+check "112 app: hc's error is cleaned and cut" jq -e '(.error | length) == 200 and (.error | startswith("[31mxx") and endswith("x…"))' <<<"$out"
+FAKE_READ_SLEEP=6 "$script" peek s1 w1:p1 > "$tmp/peek-slow" &
+peek_pid=$!
+FAKE_HC_READ_SLEEP=6 "$script" app-peek t1 > "$tmp/app-peek-slow"
+wait "$peek_pid" || true
+out=$(<"$tmp/peek-slow")
+check "112 timeout" error_is "timed out: peek"
+out=$(<"$tmp/app-peek-slow")
+check "112 app: timeout" error_is "timed out: read"
+
+reset
+out=$("$script" peek 'bad name' w1:p1)
+check "112 bad session refused" error_is "not a session name"
+out=$("$script" peek s1 --help)
+check "112 bad pane refused" error_is "not a pane id"
+out=$("$script" app-peek --help)
+check "112 bad address refused" error_is "not an hc address"
+out=$("$script" --host h1 app-peek t1)
+check "112 app commands stay local" error_is "app commands run locally"
+check "112 nothing ran for bad arguments" test ! -s "$FAKE_LOG"
+"$script" demo on >/dev/null
+: > "$FAKE_LOG"
+for cmd in "peek s1 w1:p1" "--host h1 peek s1 w1:p1" "app-peek t1"; do
+  # shellcheck disable=SC2086 # three commands, split on purpose
+  out=$("$script" $cmd)
+  check "112 demo $cmd" jq -e '.ok and (.output | contains("<b>x</b>"))' <<<"$out"
+done
+check "112 demo ran nothing" test ! -s "$FAKE_LOG"
+"$script" demo off >/dev/null
 
 exit "$failed"
