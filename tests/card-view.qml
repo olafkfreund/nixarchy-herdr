@@ -317,7 +317,7 @@ ShellRoot {
           && same(field().visible, true, "the line stays")
       })
       add(function () { var was = model.cursor; input.keyClick("j"); same(model.cursor, was + 1, "j moves again"); input.keyClick("/") },
-        function () { return field().activeFocus }, function () { typed("0"); return same(field().text, "a10", "typing goes on") && same(rows(), 2, "narrower") })
+        function () { return field().activeFocus }, function () { typed("0"); return same(card.hasKeys, true, "the card still has the keys") && same(field().text, "a10", "typing goes on") && same(rows(), 2, "narrower") })
       // The other card on this model, as after pinning.
       add(function () { host.activeCard = second.item.card; second.visible = true }, always, function () {
         return same(field(second.item.card).text, "a10", "the other card has the text")
@@ -383,6 +383,11 @@ ShellRoot {
             && same(Math.abs(text("Two").mapToItem(card, 0, 0).y - (one.y - 5)) < 12, true, "the other agent is under the pointer")
         })
       add(function () {}, settled, function () { return same(calls(), "", "nothing ran") })
+      // The menu centres itself again when its list gets shorter: the card moves, not the hand.
+      add(function () { frame.y += 9 }, settled, function () {
+        input.keyClick("i")
+        return same(model.cursor, -1, "a card that moves under the pointer selects nothing") && same(calls(), "", "and nothing ran")
+      })
       // The same key does act once a row is selected, so the check above sees it.
       add(function () { input.keyClick("j"); input.keyClick("i") }, function () { return calls() !== "" }, function () { return same(calls().trim(), "app-interrupt t2", "i") })
     } else if (which === "small") {

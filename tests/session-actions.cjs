@@ -1624,6 +1624,22 @@ console.log('PASS: the error line order, no destroy button on app rows, the i ke
   load(); context.cursorPlaced = true; context.cursor = 6; context.hostSessions = {}; context.rebuild();
   assert.equal(context.cursor, 5);
 
+  // Two agents herdr gave no pane look the same: neither may stand in for the other.
+  load(); context.appSessions = []; context.hostSessions = {};
+  context.localSessions = [{ name: 'n', running: true, agentList: [agent('', 'Alice', 'working'), agent('', 'Bob', 'working')] }];
+  context.rebuild(); context.setFilter('working'); context.cursor = 0; context.cursorPlaced = true;
+  context.localSessions[0].agentList[0].status = 'idle'; context.rebuild();
+  assert.equal(context.cursor, -1, 'Bob is not Alice');
+  load(); context.localSessions = [{ name: 'n', running: true, agentList: [agent('', 'Alice', 'working')] }];
+  context.rebuild(); context.setFilter('alice'); context.rebuild();
+  assert.equal(context.agentAt(context.cursor).title, 'Alice', 'the only one without a pane is kept');
+
+  // Typing lands on an error before an idle row.
+  load(); context.localSessions = [{ name: 'n', running: true, agentList: [
+    agent('w1:p1', 'other', 'working'), agent('w1:p2', 'match a', 'idle'), agent('w1:p3', 'match b', 'error')] }];
+  context.appSessions = []; context.hostSessions = {}; context.rebuild(); context.cursor = 0; context.setFilter('match');
+  assert.equal(context.agentAt(context.cursor).pane, 'w1:p3');
+
   // A question outlives its row leaving the filter, and names what is hidden.
   load(); shown('blocked'); context.askKill(context.sessionAt(0));
   assert.match(context.confirmMessage(), /The filter hides 2 of its agents\.$/);
@@ -1665,7 +1681,8 @@ console.log('PASS: the filter leaves matching rows, and no key acts on another o
   load(['idle', 'done']); context.cursor = 0; assert.deepEqual(walk(1, 2), ['w0:p1', 'w0:p1'], 'only one');
   load(['idle', 'working']); context.cursor = 1; assert.deepEqual(walk(1, 1), ['w0:p1'], 'none: it stays');
   load(); context.cursor = -1; context.jumpCursor(1); assert.equal(context.cursor, -1);
-  load(...mixed); context.setFilter('s2'); assert.deepEqual(walk(1, 3), ['w2:p0', 'w2:p2', 'w2:p0'], 'only what the filter shows');
+  load(...mixed); context.setFilter('s2'); assert.equal(at(), 'w2:p0', 'typing lands on the error');
+  assert.deepEqual(walk(1, 3), ['w2:p2', 'w2:p0', 'w2:p2'], 'only what the filter shows');
   context.setFilter('');
 }
 console.log('PASS: Tab visits who needs you, blocked first');

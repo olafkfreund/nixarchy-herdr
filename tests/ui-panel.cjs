@@ -24,6 +24,7 @@ const src = fs.readFileSync(`${__dirname}/../Panel.qml`, 'utf8');
   assert.ok(r(0, true) <= 3, 'the app is not live: square');
 }
 
+assert.match(src, /readonly property bool active: pinCard\.hasKeys/, 'the pin is lit while its filter line has the keys (#44)');
 // Width expression: chosen width wins, scale applies, screen room caps.
 {
   const m = src.match(/readonly property real cardWidth: ([^\n]+)\n\s+(chosenWidth[^\n]+)/);

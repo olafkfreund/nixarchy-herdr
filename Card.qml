@@ -103,7 +103,11 @@ PanelKeyCatcher {
 
   // A row that slides under a resting pointer must not select itself: `i` acts
   // on the selected row without asking. Only a moving pointer selects.
-  PointerMoveGate { id: pointerGate; referenceItem: card }
+  // Measured in the window, because the menu's card moves when its list changes.
+  PointerMoveGate { id: pointerGate; referenceItem: card.Window.contentItem }
+
+  // Whether keys land in here: the list's own, or the filter line's.
+  readonly property bool hasKeys: activeFocus || filterField.activeFocus
 
   // The filter line. Its text is the model's, so both cards of the bar show it.
   property bool filterOpen: false

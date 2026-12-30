@@ -59,6 +59,8 @@ for c in list follow dialog names filter pointer small; do run "$c" dark 1.0 & p
 for theme in dark light; do
   for size in 0.8 1.6; do run look "$theme" "$size" & pids+=($!); done
 done
+# The filter line's colours, for the screenshots.
+run filter light 1.0 & pids+=($!)
 failed=0
 for p in "${pids[@]}"; do wait "$p" || failed=1; done
 exit "$failed"

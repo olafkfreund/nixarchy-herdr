@@ -303,6 +303,11 @@ Item {
     var oldKey = cursor >= 0 ? rowKey(sessions, rowAt(cursor)) : ""
     var shown = filterRows(all, filterText)
     var rows = navRowsFor(shown)
+    // Two agents herdr gave no pane share a key. Under a filter the one that is
+    // left could be the other one.
+    if (filterText !== "" && [allSessions, all].some(function (list) {
+      return navRowsFor(list).filter(function (r) { return rowKey(list, r) === oldKey }).length > 1
+    })) oldKey = ""
     var found = -1
     if (oldKey !== "")
       for (var r = 0; r < rows.length; r++)
@@ -640,14 +645,15 @@ Item {
     return session ? (session.agentList || [])[row.agentIndex] || null : null
   }
 
-  // How loudly an agent is asking, lowest number first, matching the order the
-  // script already sorts them in. Used to pick where the cursor starts.
+  // How loudly an agent is asking, lowest number first: the order Tab visits
+  // them in. Used to pick where the cursor starts.
   function attentionRank(status) {
     if (status === "blocked") return 0
-    if (status === "done") return 1
-    if (status === "working") return 2
-    if (status === "idle") return 3
-    return 4
+    if (status === "error") return 1
+    if (status === "done") return 2
+    if (status === "working") return 3
+    if (status === "idle") return 4
+    return 5
   }
 
   // Opening the panel puts the cursor on the agent that wants the most, not on
