@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 43
 # coders: none. The steps share Card.qml, so the manager does them in one session.
 reviewers:
