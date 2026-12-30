@@ -46,6 +46,7 @@ PanelKeyCatcher {
   readonly property real chrome: {
     var count = 3
     var height = headerRow.height + rule.height + footer.height
+    if (hostBox.visible) { count += 1; height += hostBox.height }
     if (staleBox.visible) { count += 1; height += staleBox.height }
     if (configBox.visible) { count += 1; height += configBox.height }
     if (emptyBox.visible) { count += 1; height += emptyBox.height }
@@ -264,6 +265,32 @@ PanelKeyCatcher {
 
     PanelSeparator { id: rule; width: parent.width }
 
+    // How each host answered, in the menu; the bar panel has no lines here.
+    Column {
+      id: hostBox
+      readonly property var lines: panel.hostLines()
+      width: parent.width
+      visible: lines.length > 0
+      spacing: Style.space(1)
+
+      Repeater {
+        model: hostBox.lines
+
+        Text {
+          required property var modelData
+          width: hostBox.width
+          text: modelData.text
+          textFormat: Text.PlainText
+          wrapMode: modelData.bad ? Text.NoWrap : Text.Wrap
+          maximumLineCount: modelData.bad ? 1 : 2
+          elide: Text.ElideRight
+          font.family: panel.fontFamily
+          font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
+          color: modelData.bad ? panel.urgent : Qt.alpha(panel.foreground, .82)
+        }
+      }
+    }
+
     Item {
       id: staleBox
       width: parent.width
@@ -276,8 +303,8 @@ PanelKeyCatcher {
         width: parent.width
         text: panel.errorLine()
         textFormat: Text.PlainText
-        wrapMode: panel.remote ? Text.Wrap : Text.NoWrap
-        maximumLineCount: panel.remote ? 3 : 1
+        wrapMode: Text.Wrap
+        maximumLineCount: 3
         elide: Text.ElideRight
         font.family: panel.fontFamily
         font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
@@ -298,6 +325,8 @@ PanelKeyCatcher {
         width: parent.width
         text: panel.appConfigLine()
         textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        maximumLineCount: 3
         elide: Text.ElideRight
         font.family: panel.fontFamily
         font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)
@@ -790,7 +819,7 @@ PanelKeyCatcher {
     Item {
       id: emptyBox
       width: parent.width
-      height: panel.sessions.length === 0 && panel.reachable
+      height: panel.sessions.length === 0 && empty.text !== ""
         ? empty.implicitHeight + Style.space(16) : 0
       visible: height > 0
 
@@ -799,8 +828,8 @@ PanelKeyCatcher {
         anchors.centerIn: parent
         width: parent.width
         horizontalAlignment: Text.AlignHCenter
-        text: panel.pinnable === false
-          ? "No herdr sessions. Press n to start one." : "No herdr sessions."
+        text: panel.emptyText()
+        wrapMode: Text.Wrap
         textFormat: Text.PlainText
         font.family: panel.fontFamily
         font.pixelSize: Math.round(Style.font.caption * card.panel.textScale)

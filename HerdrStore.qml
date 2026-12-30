@@ -181,6 +181,13 @@ Singleton {
 
   property bool reachable: true
 
+  // Whether each local list has answered at all, good or bad.
+  property bool listed: false
+  property bool appListed: false
+
+  // This machine has no herdr; the desktop app and the hosts still work.
+  property bool herdrMissing: false
+
   property string errorText: ""
 
   // Sessions the script left out of the list for size.
@@ -536,6 +543,7 @@ Singleton {
   function applyAppList(text, code, gen, remoteReply) {
     var data = null
     try { data = JSON.parse(text) } catch (e) { data = null }
+    if (gen === appGen) appListed = true
     if (gen !== appGen) {
       // A stale answer changes nothing, but a change that came meanwhile still needs a run.
     } else if (data && data.ok === true && code === 0) {
@@ -570,11 +578,14 @@ Singleton {
 
   function applyPayload(text, code) {
     listCompleted()
+    listed = true
+    herdrMissing = false
     try {
       var data = JSON.parse(text)
       reachable = data.ok === true && !(code > 0)
       errorText = data.error || (code > 0 ? "herdr-sessions exited with code " + code : "")
       if (!reachable) return
+      herdrMissing = data.missing === true
       localSessions = data.sessions || []
       hiddenSessions = data.hidden || 0
       notify()

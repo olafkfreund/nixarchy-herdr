@@ -82,9 +82,10 @@ ShellRoot {
         next()
       } else if (waited > 8000) fail("the late file was never used")
     } else if (phase === 3) {
-      if (calls("--host lab list") > 0 && menu.errorLine() !== "") {
-        if (menu.errorLine() !== "lab: unexpected") return fail("wrong reason: " + menu.errorLine())
-        if (bar.errorLine() !== "") return fail("the bar must not speak of hosts: " + bar.errorLine())
+      if (calls("--host lab list") > 0 && menu.hostLines().some(function (l) { return l.bad })) {
+        var bad = menu.hostLines().filter(function (l) { return l.bad })[0].text
+        if (bad !== "\u2715 lab: unexpected") return fail("wrong reason: " + bad)
+        if (bar.hostLines().length !== 0) return fail("the bar must not speak of hosts")
         console.log("PASS: a failed host's reason reaches the menu and not the bar")
         // Closed with a read still out: it ends, and asks no host.
         HerdrStore.hostsReload()

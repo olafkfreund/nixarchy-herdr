@@ -275,7 +275,8 @@ None yet.
 
 ## Evidence
 
-None yet.
+- 1 red: `node tests/session-actions.cjs` → "Missing function: hostWord"; `node tests/ui-card.cjs` → AssertionError
+- 1: all eight `tests/*.cjs`, `bash tests/shared-store.sh` and `bash tests/qml-load.sh` → exit 0
 
 ## Review triage
 

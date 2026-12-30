@@ -31,6 +31,7 @@ const context = { root: { script: 'herdr-sessions' }, ownerToken: token, dismiss
                   settleTimer: { restart() {} }, actionFinished() {},
                   confirmAgent: null, appSessions: [], appHostSessions: [], appMachines: [], appStale: false,
                   appErrors: [], appErrorCount: 0, hostError: {}, hostsFileError: '', hostsMissing: false,
+                  listed: true, appListed: true, herdrMissing: false,
                   hcAvailable: true, blockedCount: 0, doneCount: 0, workingCount: 0,
                   blinkTimer: { restart() {}, stop() {} }, textMissing: false,
                   explainKey: '', explainText: '', explainPending: false, explainGen: 0, explainRun: null,
@@ -88,7 +89,7 @@ for (const name of ['validName', 'validPane', 'run', 'openSession', 'focusAgent'
                     'bestRow', 'attentionRank', 'agentAt', 'priority',
                     'moveCursor', 'cursorToAgent', 'cursorToSession',
                     'applyHosts', 'applyPayload', 'tooltipText', 'cleanTitle', 'pollInterval',
-                    'newSession', 'hostSummary', 'countLabel', 'startFailed', 'finishRun',
+                    'newSession', 'hostWord', 'hostLines', 'hostsSpoken', 'emptyText', 'countLabel', 'startFailed', 'finishRun',
                     'validHcAddress', 'requestNew', 'requestPrompt', 'requestInterrupt',
                     'askKillAgent', 'appKill', 'newAppSpace', 'appStart', 'appLine',
                     'appRunList', 'appSubDown', 'appSubExited', 'appSubStartFailed',
@@ -97,7 +98,7 @@ for (const name of ['validName', 'validPane', 'run', 'openSession', 'focusAgent'
                     'activateCursor', 'errorLine', 'badgeColor', 'nextBackoff', 'appConfigLine',
                     'settle', 'notify', 'requestExplain', 'explainStore', 'explainStartFailed',
                     'endExplainRun', 'applyExplain', 'hideExplain', 'syncExplain',
-                    'parseHosts', 'hostsLoaded', 'hostsReload', 'hostProblems', 'hostReason']) {
+                    'parseHosts', 'hostsLoaded', 'hostsReload', 'hostReason']) {
   const match = fnSource(name);
   assert.ok(match, `Missing function: ${name}`);
   vm.runInContext(match[0], context);
@@ -469,7 +470,7 @@ console.log('PASS: confirm on a changed session does nothing');
   assert.equal(context.killProc.running, true);
   assert.equal(context.stateOfHost('other'), 'checking');
   context.hostNames = ['razer', 'b']; context.hostState = { razer: 'ok' };
-  assert.match(context.hostSummary(), /b …/);
+  assert.match(context.hostLines()[0].text, /… b checking/);
 }
 console.log('PASS: kill is refused on a checking or down host');
 
@@ -510,39 +511,94 @@ console.log('PASS: applyHosts prunes what left');
   Object.assign(context, { remote: true, opened: true, hostNames: ['a', 'b'], hostState: {}, hostError: {},
                            hostSessions: {}, hostsFileError: '', actionError: '', errorText: '', appError: '',
                            reachable: true, hiddenSessions: 0, pollGen: 3 });
+  const bad = () => context.hostLines().filter((l) => l.bad).map((l) => l.text).join('; ');
   const poll = (host, out, code = 0, gen = 3) => finish({ kind: 'host', gen, modelData: host }, out, code);
   poll('a', '{"ok":false,"error":"a: ssh login refused","sessions":[]}');
   poll('b', '{"ok":false,"error":"b timed out","sessions":[]}');
   assert.equal(context.hostState.a, 'down');
-  assert.equal(context.errorLine(), 'a: ssh login refused; b timed out', 'two failed hosts are both named');
+  assert.equal(bad(), '✕ a: ssh login refused; ✕ b timed out', 'two failed hosts are both named');
   poll('a', '{"ok":true,"sessions":[{"name":"s","running":true,"agentList":[]}]}');
   assert.equal(context.hostState.a, 'ok');
-  assert.equal(context.errorLine(), 'b timed out', 'a good answer clears the reason');
+  assert.equal(bad(), '✕ b timed out', 'a good answer clears the reason');
   poll('b', '{"ok":true,"missing":true,"sessions":[]}');
   assert.equal(context.hostState.b, 'empty', 'no herdr is an answer');
-  assert.equal(context.errorLine(), 'b: herdr is not installed');
+  assert.equal(context.hostLines()[0].text, '● a running   ○ b herdr is not installed');
+  assert.equal(bad(), '', 'no herdr there is not a failure');
   poll('b', '{"ok":true,"sessions":[]}');
-  assert.equal(context.errorLine(), '');
+  assert.equal(bad(), '');
   poll('b', '{"ok":false,"error":"b timed out"}', 0, 2);
-  assert.equal(context.errorLine(), '', 'an older poll says nothing');
+  assert.equal(bad(), '', 'an older poll says nothing');
   poll('b', '{"ok":true,"sessions":[]}', 1);
   assert.equal(context.hostState.b, 'down', 'a non-zero exit is a failure');
-  assert.equal(context.errorLine(), 'b: herdr-sessions exited with code 1');
+  assert.equal(bad(), '✕ b: herdr-sessions exited with code 1');
   poll('b', '{"ok":false,"error":"b: name not found"}', 1);
-  assert.equal(context.errorLine(), 'b: name not found', 'its own reason is kept');
+  assert.equal(bad(), '✕ b: name not found', 'its own reason is kept');
   poll('b', '{"ok":false,"error":"busy box"}');
-  assert.equal(context.errorLine(), 'b: busy box', 'sharing a first letter is not naming the host');
+  assert.equal(bad(), '✕ b: busy box', 'sharing a first letter is not naming the host');
   poll('b', 'garbage');
-  assert.equal(context.errorLine(), 'unexpected output from b');
+  assert.equal(bad(), '✕ unexpected output from b');
   poll('b', '{"ok":true,"sessions":{}}');
   assert.equal(context.hostState.b, 'down', 'sessions must be a list');
   context.applyHosts(['a']);
-  assert.equal(context.errorLine(), '', 'a removed host takes its reason along');
+  assert.equal(bad(), '', 'a removed host takes its reason along');
+  assert.equal(context.errorLine(), '', 'the error line leaves hosts to their own lines');
   context.opened = false;
   poll('a', '{"ok":false,"error":"a timed out"}');
-  assert.equal(context.errorLine(), '', 'a closed menu takes no reasons');
+  assert.equal(bad(), '', 'a closed menu takes no reasons');
 }
 console.log('PASS: a failed host says why, and stops saying it');
+
+// #43: many failures stay within six lines, and are all read out.
+{
+  fresh();
+  const names = Array.from({ length: 12 }, (x, i) => 'h' + i);
+  Object.assign(context, { remote: true, hostNames: names, hostState: {}, hostError: {} });
+  names.forEach((n, i) => { context.hostState[n] = i < 2 ? 'ok' : 'down'; if (i > 1) context.hostError[n] = n + ' timed out'; });
+  const lines = context.hostLines();
+  assert.equal(lines.length, 5, 'one shared line, three failures, one for the rest');
+  assert.equal(lines[4].text, 'and 7 more hosts did not answer');
+  assert.ok(lines[4].bad);
+  for (const n of names) assert.match(context.hostsSpoken(), new RegExp(n + '\\b'));
+  context.remote = false;
+  assert.equal(context.hostLines().length, 0, 'the bar panel has no host lines');
+}
+// #43: the empty text, by surface and by what has answered.
+{
+  const NONE = 'No herdr sessions.', PRESS = 'No herdr sessions. Press n to start one.';
+  const look = (o, menu, panel) => {
+    fresh();
+    Object.assign(context, { listed: true, appListed: true, herdrMissing: false, hcAvailable: true, appError: '',
+                             reachable: true, hostNames: [], hostState: {}, hostError: {} }, o);
+    context.remote = true; assert.equal(context.emptyText(), menu, 'menu ' + JSON.stringify(o));
+    context.remote = false; assert.equal(context.emptyText(), panel, 'panel ' + JSON.stringify(o));
+  };
+  const hosts = (a, b) => ({ hostNames: ['a', 'b'], hostState: { ...(a && { a }), ...(b && { b }) } });
+  look({}, PRESS, NONE);
+  look({ reachable: false }, '', '');
+  look({ listed: false }, 'Looking for sessions…', 'Looking for sessions…');
+  look({ herdrMissing: true, appListed: false }, 'Looking for sessions…', 'Looking for sessions…');
+  look({ herdrMissing: true, appListed: false, hcAvailable: false }, 'herdr is not installed on this machine.', 'herdr is not installed on this machine.');
+  look({ herdrMissing: true }, 'No agents in the desktop app.', 'No agents in the desktop app.');
+  look({ herdrMissing: true, appError: 'x' }, '', '');
+  look(hosts('ok'), 'Waiting for b…', NONE);
+  look(hosts(), 'Waiting for a, b…', NONE);
+  look(hosts('empty', 'down'), 'No sessions found. Some hosts did not answer.', NONE);
+  look(hosts('empty', 'empty'), PRESS, NONE);
+  look({ ...hosts('empty', 'empty'), herdrMissing: true, hcAvailable: false },
+       'No sessions on your hosts. herdr is not installed here.', 'herdr is not installed on this machine.');
+  // What sets those states: every local answer, good or bad.
+  fresh();
+  Object.assign(context, { listed: false, appListed: false, herdrMissing: false });
+  context.applyPayload('{"ok":true,"missing":true,"sessions":[]}', 0);
+  assert.equal(context.listed && context.herdrMissing, true);
+  context.applyPayload('{"ok":true,"sessions":[]}', 0);
+  assert.equal(context.herdrMissing, false, 'demo mode, or an install, clears it');
+  context.listed = false; context.applyPayload('garbage', 0);
+  assert.equal(context.listed, true, 'a failed answer is an answer');
+  assert.equal(context.emptyText(), '');
+  Object.assign(context, { reachable: true, hcAvailable: true, appError: '' });
+}
+console.log('PASS: host lines stay short, and an empty card says which case it is');
 
 // #41: a host's row that claims to be a desktop-app row, given to the store as
 // the script would never pass it on.
@@ -1171,9 +1227,9 @@ console.log('PASS: a done-only list polls every 20 s');
   const remoteBefore = context.remote;
   context.remote = true; context.hostNames = ['a', 'b', 'c'];
   context.hostError = { b: 'b: ssh login refused', c: 'c timed out' }; context.hostsFileError = '';
-  set({}); assert.equal(context.errorLine(), 'b: ssh login refused; c timed out');
+  set({}); assert.equal(context.errorLine(), '');
   context.hostsFileError = 'herdr.json: 1 host name not accepted';
-  set({}); assert.equal(context.errorLine(), 'herdr.json: 1 host name not accepted; b: ssh login refused; c timed out');
+  set({}); assert.equal(context.errorLine(), 'herdr.json: 1 host name not accepted');
   set({ appError: 'app' }); assert.equal(context.errorLine(), 'app');
   set({ hiddenSessions: 2 });
   assert.match(context.errorLine(), /^2 sessions not shown; herdr\.json: 1 host/, 'hosts never hide the notice');

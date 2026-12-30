@@ -141,6 +141,9 @@ Item {
   readonly property var hostError: HerdrStore.hostError
   readonly property string hostsFileError: HerdrStore.hostsFileError
   readonly property bool reachable: HerdrStore.reachable
+  readonly property bool listed: HerdrStore.listed
+  readonly property bool appListed: HerdrStore.appListed
+  readonly property bool herdrMissing: HerdrStore.herdrMissing
   readonly property string errorText: HerdrStore.errorText
   readonly property int hiddenSessions: HerdrStore.hiddenSessions
   readonly property int pollGen: HerdrStore.pollGen
@@ -652,18 +655,56 @@ Item {
     return session.host ? session.host + "  \u00b7  " + label : label
   }
 
-  // What each configured host is doing, for the title line: answered with
-  // something running, answered with nothing, or did not answer.
-  function hostSummary() {
-    if (!remote || hostNames.length === 0) return ""
-    var parts = []
+  // What a host that did not fail is doing, in words.
+  function hostWord(host) {
+    var state = stateOfHost(host)
+    if (state === "checking") return "checking"
+    if (hostError[host]) return hostError[host].replace(host + ": ", "")
+    return state === "ok" ? "running" : "nothing running"
+  }
+
+  // The hosts under the title, in the menu only: one text for those that
+  // answered or still may, then a line for each failure. Never more than three
+  // of those, so a list of dead hosts cannot push the sessions away.
+  function hostLines() {
+    if (!remote) return []
+    var fine = [], bad = []
     for (var i = 0; i < hostNames.length; i++) {
-      var state = stateOfHost(hostNames[i])
-      parts.push(hostNames[i] + " "
-                 + (state === "ok" ? "\u25cf" : state === "empty" ? "\u25cb"
-                    : state === "checking" ? "\u2026" : "\u2013"))
+      var host = hostNames[i], state = stateOfHost(host)
+      if (state === "down") bad.push({ text: "\u2715 " + (hostError[host] || host + " did not answer"), bad: true })
+      else fine.push((state === "ok" ? "\u25cf " : state === "empty" ? "\u25cb " : "\u2026 ") + host + " " + hostWord(host))
     }
-    return parts.join("   ")
+    var lines = fine.length > 0 ? [{ text: fine.join("   "), bad: false }] : []
+    var more = bad.length - 3
+    if (more > 0) bad = bad.slice(0, 3).concat([{ bad: true,
+      text: "and " + more + (more === 1 ? " more host" : " more hosts") + " did not answer" }])
+    return lines.concat(bad)
+  }
+
+  // The same for a screen reader: every host and reason, no marks.
+  function hostsSpoken() {
+    if (!remote) return ""
+    return hostNames.map(function (h) {
+      return stateOfHost(h) === "down" ? hostError[h] || h + " did not answer" : h + " " + hostWord(h)
+    }).join(", ")
+  }
+
+  // Why there is nothing in the list. Hosts count in the menu only: the bar
+  // panel never asks them. "" when the error line already says it.
+  function emptyText() {
+    if (!reachable) return ""
+    if (!listed || (herdrMissing && hcAvailable && !appListed)) return "Looking for sessions\u2026"
+    var hosts = remote ? hostNames : []
+    var waiting = hosts.filter(function (h) { return stateOfHost(h) === "checking" })
+    if (waiting.length > 0) return "Waiting for " + waiting.join(", ") + "\u2026"
+    if (hosts.some(function (h) { return stateOfHost(h) === "down" }))
+      return "No sessions found. Some hosts did not answer."
+    if (herdrMissing) {
+      if (hcAvailable) return appError !== "" ? "" : "No agents in the desktop app."
+      return hosts.length > 0 ? "No sessions on your hosts. herdr is not installed here."
+        : "herdr is not installed on this machine."
+    }
+    return remote ? "No herdr sessions. Press n to start one." : "No herdr sessions."
   }
 
   // Asked for by a key in the card, answered by whichever surface can show an
@@ -852,9 +893,7 @@ Item {
   function titleText() {
     var s = runningCount === 1 ? " server" : " servers"
     var a = agentCount === 1 ? " agent" : " agents"
-    var title = "Herdr (" + runningCount + s + ", " + agentCount + a + ")"
-    var hosts = hostSummary()
-    return hosts === "" ? title : title + "   " + hosts
+    return "Herdr (" + runningCount + s + ", " + agentCount + a + ")"
   }
 
   // The bar shows a bare number, which says nothing about what it counts. The
@@ -862,23 +901,15 @@ Item {
   // something says so before the panel is even open.
   // One line under the title, most specific first: what you just pressed, then
   // the list failing, then the desktop app failing, then what was left out,
-  // then the hosts.
-  function hostProblems() {
-    if (!remote) return ""
-    var parts = hostsFileError !== "" ? [hostsFileError] : []
-    for (var i = 0; i < hostNames.length; i++)
-      if (hostError[hostNames[i]]) parts.push(hostError[hostNames[i]])
-    return parts.join("; ")
-  }
-
+  // then a mistake in herdr.json. Hosts have lines of their own.
   function errorLine() {
     if (actionError !== "") return actionError
     if (errorText !== "") return errorText
     if (appError !== "") return appError
     if (!reachable) return "Could not reach herdr."
-    var hosts = hostProblems()
-    if (hiddenSessions === 0) return hosts
-    return hiddenSessions + " sessions not shown" + (hosts !== "" ? "; " + hosts : "")
+    var file = remote ? hostsFileError : ""
+    if (hiddenSessions === 0) return file
+    return hiddenSessions + " sessions not shown" + (file !== "" ? "; " + file : "")
   }
 
   function appConfigLine() {
