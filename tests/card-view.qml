@@ -107,6 +107,86 @@ ShellRoot {
           .map(function (t) { return Math.round(text(t).mapToItem(card, 0, 0).x) })
         return same(xs.every(function (x) { return x === xs[0] }), true, "titles line up: " + xs)
       })
+    } else if (which === "dialog") {
+      var answers = []
+      var box = function () { return find(card, function (i) { return i.dialog !== undefined }) }
+      var button = function (label) { var t = find(box(), function (i) { return i.text === label && i.font !== undefined }); return t ? t.parent : null }
+      var middle = function (item) { return item.mapToItem(card, item.width / 2, item.height / 2) }
+      var names = []
+      for (var n = 0; n < 500; n++) names.push({ address: "t" + (1000 + n), title: "helper" })
+      var ask = function () {
+        model.confirmAgent = { pane: "w0:p1", title: "lead", cascade: names, cascadeKey: "k" }
+        model.ask(model.sessions[0], "appkill")
+      }
+      var opened = function () { return box().opened && box().activeFocus }
+      var flick = function () { return find(box(), function (i) { return i.contentY !== undefined }) }
+      var inside = function (item) {
+        var p = item.mapToItem(card, 0, 0)
+        return p.x >= 0 && p.y >= 0 && p.x + item.width <= card.width && p.y + item.height <= card.height
+      }
+      add(function () { local(sessions(upTo(3), "a")) }, function () { return text("a0a") !== null }, function () {
+        box().canceled.connect(function () { answers.push("no") })
+        box().confirmed.connect(function () { answers.push("yes") })
+        return true
+      })
+      add(ask, opened, function () {
+        return same(box().dialog.selectedIndex, 0, "it opens on Cancel")
+          && same(inside(button("Cancel")) && inside(button("Kill")), true, "both buttons are in the card")
+          && same(flick() !== null && flick().contentHeight > flick().height, true, "500 names scroll")
+          && (shoot(), true)
+      })
+      // Scrolling reaches the last name and leaves the selection alone.
+      var y0 = 0
+      add(function () { y0 = flick().contentY; input.keyClick(Qt.Key_Down) }, function () { return flick().contentY > y0 }, function () { y0 = flick().contentY; return true })
+      add(function () { input.keyClick(Qt.Key_PageDown) }, function () { return flick().contentY > y0 + 40 }, function () { return true })
+      add(function () { for (var i = 0; i < 400; i++) input.keyClick(Qt.Key_PageDown) }, always, function () {
+        return same(Math.abs(flick().contentY - (flick().contentHeight - flick().height)) < 1, true, "the end can be reached")
+          && same(/t1499 helper\.$/.test(box().message), true, "and it is the last name")
+          && same(box().dialog.selectedIndex, 0, "scrolling selects nothing")
+      })
+      add(function () { input.keyClick(Qt.Key_PageUp); input.keyClick(Qt.Key_Up); input.keyClick(Qt.Key_Z); input.keyClick(Qt.Key_X) }, always, function () {
+        return same(answers, [], "no other key answers") && same(box().dialog.selectedIndex, 0, "or selects")
+      })
+      // Every key that switches, there and back.
+      add(function () {}, always, function () {
+        var keys = [Qt.Key_Left, Qt.Key_Right, Qt.Key_Tab, Qt.Key_Backtab, "h", "l"]
+        for (var i = 0; i < keys.length; i++) {
+          input.keyClick(keys[i], keys[i] === Qt.Key_Backtab ? Qt.ShiftModifier : Qt.NoModifier)
+          if (!same(box().dialog.selectedIndex, (i + 1) % 2, "key " + i + " switches")) return false
+        }
+        input.keyClick(Qt.Key_Right)
+        return same(box().dialog.selectedIndex, 1, "Kill is selected")
+      })
+      add(function () { input.keyClick(Qt.Key_Escape) }, function () { return !model.confirmOpen }, function () { return same(answers, ["no"], "Escape cancels") })
+      // The pointer rests where Kill appears: Return still cancels. Twice.
+      var parked = function (key) {
+        add(function () { answers = []; var p = middle(button("Kill")); input.mouseMove(card, p.x, p.y); ask() }, opened, function () {
+          var p = middle(button("Kill")); input.mouseMove(card, p.x + 1, p.y + 1)
+          return same(box().dialog.selectedIndex, 0, "hovering does not select Kill")
+        })
+        add(function () { input.keyClick(key) }, function () { return !model.confirmOpen }, function () { return same(answers, ["no"], "and the key cancels") })
+      }
+      parked(Qt.Key_Return); parked(Qt.Key_Enter)
+      // A click outside cancels, and does not open the row below it.
+      add(function () { answers = []; ask() }, opened, function () { input.mouseClick(card, 3, card.height - 3); return true })
+      add(function () {}, function () { return !model.confirmOpen }, function () {
+        return same(answers, ["no"], "a click outside cancels") && same(model.actionProc ? model.actionProc.running : false, false, "and starts nothing")
+      })
+      // On purpose: one answer each, by key and by click.
+      add(function () { answers = []; ask() }, opened, function () { input.keyClick(Qt.Key_Tab); input.keyClick(Qt.Key_Return); input.keyClick(Qt.Key_Return); return true })
+      add(function () {}, function () { return !model.confirmOpen }, function () { return same(answers, ["yes"], "Tab and Return confirm once") })
+      add(function () { answers = []; ask() }, opened, function () {
+        var p = middle(button("Kill")); input.mouseClick(card, p.x, p.y); return true
+      })
+      add(function () {}, function () { return !model.confirmOpen }, function () { return same(answers, ["yes"], "a click confirms once") })
+      // The text follows the size, and a short question does not scroll.
+      var size = function () { return find(box(), function (i) { return i.text === box().message && i.font !== undefined }).font.pixelSize }
+      var small = 0
+      add(function () { model.textScale = 0.8; model.ask(model.sessions[0], "kill") }, opened, function () { small = size(); return true })
+      add(function () { model.textScale = 1.6 }, always, function () {
+        return same(size() > small * 1.8, true, "text at 1.6 against 0.8: " + size() + " and " + small)
+          && same(inside(button("Cancel")) && inside(button("Kill")), true, "the buttons still fit")
+      })
     } else if (which === "list") {
       var before
       add(function () { local(sessions(upTo(20), "a")) }, function () { return list() && list().count === 20 && list().contentHeight > 400 }, function () {

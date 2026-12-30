@@ -879,9 +879,7 @@ PanelKeyCatcher {
   ConfirmOverlay {
     id: destroyConfirm
     opened: panel.confirmOpen
-    // ConfirmDialog draws the message with the shell's own Text, so
-    // `textFormat` there is not ours to set and the session name - which
-    // is whatever was passed to `herdr --session` - is stripped instead.
+    // Session names and titles are external text: plain, and stripped as well.
     message: panel.plain(panel.confirmMessage())
     confirmText: panel.confirmAction === "delete" ? "Delete" : "Kill"
     foreground: panel.foreground

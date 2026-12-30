@@ -282,6 +282,9 @@ None yet.
 - 3 red: `node tests/ui-model.cjs` → "Missing function: statusMark"; `node tests/ui-panel.cjs` → "needs you: square"
 - 3: `node tests/ui-model.cjs`, `node tests/ui-panel.cjs`, `node tests/ui-contrast.cjs` and `bash tests/card-view.sh` → exit 0
 - 3: `bash tests/card-view.sh <directory>` → four screenshots, dark and light at 0.8 and 1.6, looked at by the manager: marks clear, titles in line
+- 4 red: `bash tests/card-view.sh` with the shell's dialog → "both buttons are in the card: got false, want true"
+- 4: `bash tests/card-view.sh` (case dialog), `node tests/legacy-menu.cjs`, `node tests/ui-menu.cjs` and `bash tests/qml-load.sh` → exit 0
+- 4: `bash tests/card-view.sh <directory>` → the dialog's screenshot looked at by the manager: it scrolls, the buttons stay, Cancel is selected
 
 ## Review triage
 

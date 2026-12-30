@@ -429,7 +429,7 @@ Item {
   // the destroy key, so a mistaken press lands on whichever the row offers.
   //
   // The dialog opens on Cancel rather than on the confirming side, which is
-  // ConfirmDialog's own default: a dialog that destroys something on a
+  // the shell's own default: a dialog that destroys something on a
   // reflexive Enter is worse than no dialog, because it trains the reflex.
   function askKill(session) {
     if (session && session.kind === "app") { askKillAgent(session); return }
