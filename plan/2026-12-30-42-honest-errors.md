@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 42
 # coders: none. The steps build on each other in the same files, so the manager does them in one session.
 reviewers:
