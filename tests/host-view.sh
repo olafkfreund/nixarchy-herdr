@@ -101,6 +101,8 @@ pids=()
 for c in keys remove busy save unload; do run "$c" dark 1.0 & pids+=($!); done
 run reading dark 1.0 & pids+=($!)
 run nowatch dark 1.0 nowatch & pids+=($!)
+run orphan dark 1.0 nowatch & pids+=($!)
+run early dark 1.0 & pids+=($!)
 run long dark 0.8 & pids+=($!)
 run long dark 1.6 & pids+=($!)
 for theme in dark light; do

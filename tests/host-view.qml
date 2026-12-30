@@ -198,7 +198,7 @@ ShellRoot {
       add(function () { key("m") }, function () { return view.activeFocus && tests().length === 34 && idle() }, function () {
         return same(view.rows.length, 32, "all tested, and the suggestions are back")
       })
-    } else if (which === "save" || which === "unload") {
+    } else if (which === "save" || which === "unload" || which === "orphan") {
       openView()
       add(hold("save"), settled, yes)
       add(function () { key("j"); key("j"); key(Qt.Key_Return) }, function () { return saves().length === 1 }, function () {
@@ -208,11 +208,18 @@ ShellRoot {
       add(function () { key(Qt.Key_Return); key("j"); key(Qt.Key_Return); key("n"); key("k"); key("k"); key("x") }, settled, function () {
         return same([saves().length, menu.inputMode, view.confirmName], [1, "", ""], "one change at a time")
       })
-      add(function () { menu.close(); if (which === "unload") loader.active = false }, settled, function () {
+      add(function () { menu.close(); if (which !== "save") loader.active = false }, settled, function () {
         return same(onDisk().hosts, ["alpha", "beta"], "not saved yet")
       })
       add(release("save"), function () { return onDisk().hosts.length === 3 && HerdrStore.hostNames.length === 3 }, function () {
         return same(onDisk(), { other: { keep: true }, hosts: ["alpha", "beta", "gamma"] }, "the save went on")
+      })
+    } else if (which === "early") {
+      // Opened before the first read of herdr.json has ended.
+      begin()
+      add(function () { HerdrStore.applyHosts([]); key("m") }, function () { return view.activeFocus && idle() }, function () { return same(tests(), [], "no hosts yet") })
+      add(function () { HerdrStore.applyHosts(["alpha", "beta"]) }, function () { return tests().length === 2 && idle() }, function () {
+        return same(tests().sort(), ["alpha", "beta"], "tested once they are known")
       })
     } else if (which === "long") {
       openView()

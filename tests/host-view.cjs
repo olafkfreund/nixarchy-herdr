@@ -9,7 +9,7 @@ const source = read('HostView.qml');
 const c = { calls: [], JSON, Object, Array, Math, ListView: { Contain: 1 } };
 c.view = c;
 c.Qt = { callLater: (f, ...a) => f(...a), AltModifier: 1, MetaModifier: 2 };
-c.HerdrStore = { hostNames: ['a', 'b'], reloads: 0, hostsReload() { this.reloads++; } };
+c.HerdrStore = { hostNames: ['a', 'b'] };
 c.panel = { script: 's', launched: [], started: true, plain: (s) => String(s || '').replace(/[<>]/g, ''),
   launch(action, host, name) { this.launched.push(`${action} ${name}`); return this.started; } };
 c.list = { positionViewAtIndex() {} };
@@ -23,7 +23,7 @@ c.lookProc = run();
 const slots = [run(), run(), run(), run()];
 c.slots = { count: 4, objectAt: (i) => slots[i] };
 Object.assign(c, { opened: false, suggestions: [], looking: false, lookAgain: false, results: {}, runs: {}, queue: [],
-  lastRun: 0, change: null, confirmName: '', message: '', selected: '', lastIndex: -1, pendingTest: '' });
+  lastRun: 0, change: null, confirmName: '', message: '', selected: '', lastIndex: -1, justAdded: '', listedBefore: [] });
 vm.createContext(c);
 for (const m of source.matchAll(/\n  function (\w+)\([^]*?(?:\n  \}|\}(?=\n))/g)) {
   const text = m[0].split('\n').length === 2 ? m[0] : source.slice(m.index).match(/\n  function [^]*?\n  \}/)[0];
@@ -96,6 +96,20 @@ assert.equal(slots.flatMap((s) => s.begun).length, 11);
 assert.ok(c.HerdrStore.hostNames.every((n) => c.results[n].state === 'ok'));
 console.log('PASS: four tests at once');
 
+// a host that leaves the list is not contacted, also when it comes back as a suggestion
+slots.forEach((s) => { s.end(); s.begun = []; });
+c.HerdrStore.hostNames.forEach((n) => c.test(n));
+const gone = slots.find((s) => s.name === 'h1');
+c.suggestions = ['h1', 'h9'].map((name) => ({ name, from: [], offline: false })); c.test('h1');
+c.HerdrStore.hostNames = c.HerdrStore.hostNames.filter((n) => n !== 'h1' && n !== 'h9'); c.rowsMoved();
+gone.end(); c.applyHealth('h1', gone.run, good, 0);
+for (let i = 0; i < 20 && slots.some((s) => s.open); i++) answer(slots.findIndex((s) => s.open), good);
+assert.ok(!slots.some((s) => s.begun.includes('s --host h9 health')), 'h9 was only queued');
+assert.equal(c.results.h1, undefined); assert.equal(c.queue.length, 0);
+c.test('h9'); assert.ok(slots.some((s) => s.begun.includes('s --host h9 health')), 'asked for, it is');
+slots.forEach((s) => s.end()); c.suggestions = [];
+console.log('PASS: a removed host is not contacted');
+
 // names from the script are checked again
 c.applySuggestions(JSON.stringify({ ok: true, hosts: [{ name: '-x' }, { name: 'constructor' }, null, { name: 'ok', from: ['hc', '<b>'], offline: 'x' }] }), 0);
 assert.deepEqual(plain(c.suggestions), [{ name: 'ok', offline: false, from: ['hc'] }]);
@@ -125,9 +139,9 @@ assert.equal(c.save('hosts-add', 'new'), true);
 assert.equal(c.save('hosts-add', 'other'), false); c.askRemove(); assert.equal(c.confirmName, '');
 c.calls = []; c.handleTextKey('n', 0); assert.deepEqual(c.calls, []);
 assert.deepEqual(c.panel.launched, ['hosts-add new']);
-c.saved('hosts-add', true); assert.equal(c.HerdrStore.reloads, 1); assert.deepEqual(c.calls, ['added']);
+c.saved('hosts-add', true); assert.deepEqual(c.calls, ['added']);
 assert.equal(slots.flatMap((s) => s.begun).length, 0, 'not tested before the store has it');
-c.HerdrStore.hostNames = ['0', 'a', 'd', 'new']; c.rowsMoved(); c.testPending();
+c.HerdrStore.hostNames = ['0', 'a', 'd', 'new']; c.rowsMoved(); ['0', 'a', 'd'].forEach((n) => c.setResult(n, { state: 'ok' })); c.hostsArrived();
 assert.deepEqual(slots.flatMap((s) => s.begun), ['s --host new health']); assert.equal(c.selected, 'new');
 for (const bad of ['user@x', '-x', 'constructor', 'a b']) { assert.equal(c.save('hosts-add', bad), false); assert.equal(c.message, 'not a host name'); }
 assert.equal(c.panel.launched.length, 1);

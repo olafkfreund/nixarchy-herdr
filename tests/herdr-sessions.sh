@@ -153,7 +153,7 @@ FAKE
 cat > "$tmp/bin/tailscale" <<'FAKE'
 #!/bin/bash
 sleep "${FAKE_TAILSCALE_SLEEP:-0}" >/dev/null 2>&1
-[[ -z ${FAKE_TAILSCALE_HOLD-} ]] || { sleep "$FAKE_TAILSCALE_HOLD" & }
+[[ -z ${FAKE_TAILSCALE_HOLD-} ]] || { sleep "$FAKE_TAILSCALE_HOLD" & printf 'left-behind %s\n' "$!" >> "$FAKE_LOG"; }
 printf '%s' "${FAKE_TAILSCALE-}"
 [[ -z ${FAKE_TAILSCALE_BYTES-} ]] || head -c "$FAKE_TAILSCALE_BYTES" /dev/zero | tr '\0' ' '
 exit "${FAKE_TAILSCALE_RC:-0}"
@@ -1966,9 +1966,11 @@ check "113 no unfinished copy" test "$(find "$hosts_dir" | wc -l)" = 2
 : > "$hosts"
 refused "an empty file" "herdr.json is empty; delete it, or write {} in it" "$script" hosts-add razer
 
-for body in '{"hosts":["a"]' '{"hosts":[]}{"hosts":[]}'; do
+# jq takes more than JSON, and would change what it took: NaN becomes null.
+for body in '{"hosts":["a"]' '{"hosts":[]}{"hosts":[]}' '{"hosts":[],"keep":NaN}' '{"hosts":[],"keep":nan}' \
+    '{"hosts":[],"keep":Infinity}' '{"hosts":[],"keep":01}' '{"hosts":[],"keep":.5}' $'{"hosts":[],"keep":"a\nb"}'; do
   printf '%s' "$body" > "$hosts"
-  refused "[$body]" "herdr.json is not valid JSON" "$script" hosts-add razer
+  refused "[${body//$'\n'/ }]" "herdr.json is not valid JSON" "$script" hosts-add razer
 done
 printf '["a"]' > "$hosts"
 refused "a list" "herdr.json is not a JSON object" "$script" hosts-add razer
@@ -1978,6 +1980,14 @@ for body in '{"hosts":"lab"}' '{"hosts":null}'; do
 done
 { printf '{"hosts":[],"x":"'; head -c 1048576 /dev/zero | tr '\0' x; printf '"}'; } > "$hosts"
 refused "over 1 MB" "herdr.json is too large" "$script" hosts-add razer
+
+# Under the limit as it is, over it once written out: the next change would refuse it.
+{ printf '{"hosts":[],"x":[1'; for ((i = 0; i < 200000; i++)); do printf ',1'; done; printf ']}'; } > "$hosts"
+refused "too large once written" "herdr.json is too large" "$script" hosts-add razer
+odd='{"hosts":[],"s":"a \" NaN \\ , 01 \u00e9","n":[-0.5e-3,0,12,1E+2],"t":[true,false,null],"":{}}'
+printf '%s' "$odd" > "$hosts"
+"$script" hosts-add razer >/dev/null
+check "113 all of JSON is taken" hosts_are "$(jq -c '.hosts = ["razer"]' <<<"$odd")"
 
 printf '{"hosts":["a"]}' > "$hosts"
 chmod 400 "$hosts"
@@ -2005,7 +2015,14 @@ ln -sf "$tmp/elsewhere/gone" "$hosts"
 refused "a link to nothing" "herdr.json is a link to a file that is not there" "$script" hosts-add nas
 ln -sfn "$tmp/elsewhere" "$hosts"
 refused "a link to a folder" "herdr.json is not a regular file" "$script" hosts-add nas
-rm -f -- "$hosts"
+nl=$'\n'
+printf '{"hosts":["linked"]}' > "$tmp/elsewhere/x$nl"
+printf '{"hosts":["sibling"]}' > "$tmp/elsewhere/x"
+ln -sfn "$tmp/elsewhere/x$nl" "$hosts"
+"$script" hosts-add nas >/dev/null
+check "113 a name that ends in a line break: the right file" jq -e '.hosts == ["linked","nas"]' "$tmp/elsewhere/x$nl"
+check "113 a name that ends in a line break: not its sibling" jq -e '.hosts == ["sibling"]' "$tmp/elsewhere/x"
+rm -f -- "$hosts" "$tmp/elsewhere/x$nl" "$tmp/elsewhere/x"
 
 # A jq that stops once, between the read and the move, for what happens then.
 mkdir -p "$tmp/hook"
@@ -2031,6 +2048,15 @@ out=$(FAKE_JQ_HOOK="printf '{}' > '$hosts'" PATH="$tmp/hook:$PATH" "$script" hos
 check "113 made meanwhile: refused" error_is "$changed"
 check "113 made meanwhile: it stays" hosts_are '{}'
 
+# The folder is a link that points elsewhere at the end, and no file is in either.
+rm -rf -- "$hosts_dir"
+mkdir -p "$tmp/elsewhere/one" "$tmp/elsewhere/two"
+ln -s "$tmp/elsewhere/one" "$hosts_dir"
+out=$(FAKE_JQ_HOOK="ln -sfn '$tmp/elsewhere/two' '$hosts_dir'" PATH="$tmp/hook:$PATH" "$script" hosts-add razer)
+check "113 the folder moved meanwhile: refused" error_is "$changed"
+check "113 the folder moved meanwhile: no file made" test -z "$(find "$tmp/elsewhere/one" "$tmp/elsewhere/two" -type f)"
+rm -f -- "$hosts_dir"
+mkdir -p "$hosts_dir"
 out=$(rm -f "$hosts"; printf '{"hosts":["a"]}' > "$hosts"; FAKE_JQ_HOOK="chmod 400 '$hosts'" PATH="$tmp/hook:$PATH" "$script" hosts-add razer)
 check "113 made read-only meanwhile: refused" error_is "$changed"
 check "113 made read-only meanwhile: it stays so" test "$(stat -c %a "$hosts")" = 400
@@ -2072,6 +2098,7 @@ out=$("$script" hosts-add second)
 check "113 A holds the lock again" error_is "$busy"
 kill -KILL "$first_pid"
 wait "$first_pid" 2>/dev/null
+rm -rf -- "$XDG_RUNTIME_DIR"/nixarchy-herdr.*  # what a forced kill leaves
 out=$("$script" hosts-add second)
 check "113 after a kill the next change works" jq -e '.ok' <<<"$out"
 touch "$tmp/go"
@@ -2092,7 +2119,7 @@ refused "on another host" "the host list is this machine's" "$script" --host h1 
 : > "$FAKE_LOG"
 coreutils=$(dirname "$(readlink -f "$(command -v chmod)")")
 mkdir -p "$tmp/no-herdr-hosts"
-for tool in bash jq flock cmp; do ln -sf "$(command -v "$tool")" "$tmp/no-herdr-hosts/$tool"; done
+for tool in bash jq flock cmp sed grep; do ln -sf "$(command -v "$tool")" "$tmp/no-herdr-hosts/$tool"; done
 out=$(PATH="$tmp/no-herdr-hosts:$coreutils" "$script" hosts-add nohere)
 check "113 works without herdr here" jq -e '.ok' <<<"$out"
 check "113 and called nothing" test ! -s "$FAKE_LOG"
@@ -2118,7 +2145,8 @@ cat > "$HOME/.ssh/config" <<'CONF'
 # Host commented
 Include conf.d/*.conf
 include "~/.ssh/more"
-Host alpha beta *.lan !gamma web? user@odd -x constructor
+Include "conf.d/with space"
+Host alpha beta *.lan !gamma web? user@odd -x constructor # not these words
   HostName 10.0.0.1
 Host=equals
 Host github.com gitlab.com
@@ -2129,9 +2157,10 @@ Match host zeta
 CONF
 printf 'Host inner\n  Include deeper\nHost forge\n  User git\n' > "$HOME/.ssh/conf.d/a.conf"
 printf 'Host more\n' > "$HOME/.ssh/more"
+printf 'Host "spa""ced" #nor this\n' > "$HOME/.ssh/conf.d/with space"
 printf 'Host deep\n' > "$HOME/.ssh/deeper"
 out=$("$script" hosts-suggest)
-check "114 ssh config" suggests '[["alpha","ssh config",false],["beta","ssh config",false],["equals","ssh config",false],["inner","ssh config",false],["more","ssh config",false],["quoted","ssh config",false]]'
+check "114 ssh config" suggests '[["alpha","ssh config",false],["beta","ssh config",false],["equals","ssh config",false],["inner","ssh config",false],["more","ssh config",false],["quoted","ssh config",false],["spaced","ssh config",false]]'
 rm -rf -- "$HOME/.ssh"
 tailnet=$(jq -nc --arg me "$me" '{Self: {DNSName: "myself.net.ts.net."}, Peer: {
   a: {DNSName: "box.net.ts.net.", OS: "linux", Online: true}, b: {DNSName: "mac.net.ts.net.", OS: "macOS", Online: false},
@@ -2161,8 +2190,12 @@ check "114 one slow: the others count" suggests "$rest"
 check "114 one slow: not waited for" test "$SECONDS" -le 6
 SECONDS=0
 out=$(FAKE_TAILSCALE_HOLD=9 "$script" hosts-suggest)
-check "114 one that leaves a process behind: the others count" suggests "$rest"
+check "114 one that leaves a process behind: all count" suggests "$all"
 check "114 one that leaves a process behind: not waited for" test "$SECONDS" -le 7
+left=$(sed -n 's/^left-behind //p' "$FAKE_LOG")
+check "114 one that leaves a process behind: it was started" test -n "$left"
+for ((i = 0; i < 40; i++)); do kill -0 "$left" 2>/dev/null || break; sleep 0.05; done
+check "114 one that leaves a process behind: it has ended" test ! -e "/proc/$left"
 out=$(FAKE_TAILSCALE_BYTES=1100000 "$script" hosts-suggest)
 check "114 one too large: the others count" suggests "$rest"
 out=$(FAKE_TAILSCALE='{"Peer":' "$script" hosts-suggest)
@@ -2180,6 +2213,17 @@ printf 'broken' > "$hosts"
 out=$("$script" hosts-suggest)
 check "114 a broken herdr.json does not matter" jq -e '.ok and (.hosts | length) == 5' <<<"$out"
 unset FAKE_TAILSCALE FAKE_MACHINES FAKE_HC_MACHINES
+printf 'Host first\n' > "$HOME/.ssh/config"
+for body in '{}' '{"other":1}' '{"hosts":7}' ''; do
+  printf '%s' "$body" > "$hosts"
+  out=$("$script" hosts-suggest)
+  check "114 a herdr.json with [$body]" suggests '[["first","ssh config",false]]'
+done
+for ((i = 0; i < 60000; i++)); do printf 'Host n%s\n' "$i"; done > "$HOME/.ssh/config"
+SECONDS=0
+out=$("$script" hosts-suggest)
+check "114 sixty thousand names: still at most 100" jq -e '.ok and (.hosts | length) == 100' <<<"$out"
+check "114 sixty thousand names: in good time" test "$SECONDS" -le 6
 for i in {100..260}; do printf 'Host h%s\n' "$i"; done > "$HOME/.ssh/config"
 out=$("$script" hosts-suggest)
 check "114 at most 100" jq -e '(.hosts | length) == 100 and .hosts[0].name == "h100"' <<<"$out"

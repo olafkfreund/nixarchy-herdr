@@ -1168,6 +1168,24 @@ HOSTS_FILE="$HOME/.config/omarchy/herdr.json"
 # with different settings there must still meet.
 HOSTS_LOCK_DIR="$HOME/.cache/omarchy-herdr"
 
+# Where herdr.json really is, in HOSTS_REAL. The x keeps a line break at the
+# end of a name, which a substitution alone would drop.
+hosts_real() {
+  HOSTS_REAL=$(readlink -f -- "$HOSTS_FILE" && printf x) || return 1
+  HOSTS_REAL=${HOSTS_REAL%$'\n'x}
+}
+
+# jq reads more than JSON - NaN, 01, .5 - and writes it back as something else.
+# Without its strings, a JSON text holds these words and numbers and no others.
+strict_json() {
+  local -a ran
+  LC_ALL=C sed -zE 's/"([^"\\]|\\.)*"/ /g' < "$1" | LC_ALL=C tr -s '][{}:, \t\r\n' '\n' |
+    LC_ALL=C grep -aqvxE 'true|false|null|-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?|' && return 1
+  ran=("${PIPESTATUS[@]}")
+  # Nothing odd found, by tools that all ran.
+  [[ ${ran[*]} == "0 0 1" ]]
+}
+
 # hosts_change <add|remove> <name>: changes `hosts` in herdr.json and nothing
 # else in it. The new file is written beside the old one and moved into place,
 # so it is there whole or not at all.
@@ -1191,7 +1209,8 @@ hosts_change() {
     (umask "$INHERITED_UMASK"; mkdir -p -- "${HOSTS_FILE%/*}") 2>/dev/null || die "could not make the folder for herdr.json"
   fi
   # A link is followed, so the file behind it changes and the link stays.
-  real=$(readlink -f -- "$HOSTS_FILE") || die "could not read herdr.json"
+  hosts_real || die "could not read herdr.json"
+  real=$HOSTS_REAL
   dir=${real%/*}
   [[ $real != /nix/store/* && $real != "${HERDR_TEST_STORE:-/nix/store}"/* ]] ||
     die "herdr.json is managed by NixOS; add or remove the host in your configuration"
@@ -1216,6 +1235,7 @@ hosts_change() {
     elif length == 1 and (.[0] | has("hosts")) and (.[0].hosts | type) != "array" then "herdr.json: hosts must be a list"
     elif ((.[0].hosts // []) | index($name) != null) == ($action == "add") then "same"
     else "" end' "$old" 2>/dev/null {lock}>&-) || die "herdr.json is not valid JSON"
+  strict_json "$old" || die "herdr.json is not valid JSON"
   [[ $reason != same ]] || { printf '{"ok":true}\n'; return; }
   [[ -z $reason ]] || die "$reason"
 
@@ -1223,11 +1243,13 @@ hosts_change() {
   jq -s --arg name "$name" --argjson add "$([[ $action == add ]] && echo true || echo false)" '
     (.[0] // {}) | .hosts = (if $add then (.hosts // []) + [$name] else .hosts | map(select(. != $name)) end)
   ' "$old" > "$HOSTS_NEW" 2>/dev/null {lock}>&- || die "could not write herdr.json"
+  (( $(wc -c < "$HOSTS_NEW") <= SESSION_FILE_CAP )) || die "herdr.json is too large"
   if (( there )); then chmod --reference="$real" -- "$HOSTS_NEW" 2>/dev/null || die "could not write herdr.json"; fi
 
   # An editor does not know the lock, so its change is looked for last.
+  hosts_real && [[ $HOSTS_REAL == "$real" ]] || die "herdr.json changed meanwhile; try again"
   if (( there )); then
-    [[ $(readlink -f -- "$HOSTS_FILE") == "$real" && -w $real ]] && [[ $(stat -c '%d %i %u %g %a' -- "$real" 2>/dev/null) == "$state" ]] &&
+    [[ -w $real ]] && [[ $(stat -c '%d %i %u %g %a' -- "$real" 2>/dev/null) == "$state" ]] &&
       cmp -s -- "$old" "$real"
   else
     [[ ! -e $HOSTS_FILE && ! -L $HOSTS_FILE ]]
@@ -1261,13 +1283,19 @@ ssh_config_names() {
   ssh_config_words host "$RUN_DIR/ssh.config"
 }
 
-# ssh_config_words <include|host> <file>: the words after that keyword, one a line.
+# ssh_config_words <include|host> <file>: the words after that keyword, one a
+# line. As ssh reads them: quotes hold a word together, # starts a comment.
 ssh_config_words() {
   awk -v want="$1" '
     function flush(  i) { if (!git) for (i = 1; i <= n; i++) print names[i]; n = 0; git = 0 }
     {
-      gsub(/"/, ""); sub(/^[ \t]+/, ""); sub(/[ \t\r]+$/, "")
-      count = split($0, word, /[ \t]*=[ \t]*|[ \t]+/); key = tolower(word[1])
+      sub(/\r$/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]*=[ \t]*|[ \t]+/, " ")
+      count = 0; rest = $0
+      while (match(rest, /^[ \t]*("[^"]*"|[^ \t"#]|[^ \t"]#)+/)) {
+        text = substr(rest, RSTART, RLENGTH); rest = substr(rest, RLENGTH + 1)
+        sub(/^[ \t]+/, "", text); gsub(/"/, "", text); word[++count] = text
+      }
+      key = count ? tolower(word[1]) : ""
       if (key == "host" || key == "match") flush()
       if (key == "user" && word[2] == "git") git = 1
       if (key == want) for (i = 2; i <= count; i++) names[++n] = word[i]
@@ -1282,7 +1310,10 @@ suggest_from() {
   local file="$RUN_DIR/$1" label=$2 filter=$3 rc=0
   shift 3
   command -v "$1" >/dev/null 2>&1 || return 0
-  (bounded 2 "$@" </dev/null 2>/dev/null | head -c "$((SUGGEST_BYTE_CAP + 1))" > "$file.raw"
+  # timeout leads a process group: what a source leaves in it ends with it. A
+  # server that one starts has a session of its own, and stays.
+  ({ timeout -k 1 2 "$@" </dev/null 2>/dev/null & wait "$!" || rc=$?
+      kill -TERM -- "-$!" 2>/dev/null; exit "$rc"; } | head -c "$((SUGGEST_BYTE_CAP + 1))" > "$file.raw"
     exit "${PIPESTATUS[0]}") || rc=$?
   (( rc == 0 && $(wc -c < "$file.raw") <= SUGGEST_BYTE_CAP )) || return 0
   jq -c --arg from "$label" "[$filter | {name, from: \$from, offline: (.offline == true)}]" \
@@ -1317,18 +1348,15 @@ cmd_hosts_suggest() {
   [[ ! -f $HOSTS_FILE ]] || head -c "$SESSION_FILE_CAP" -- "$HOSTS_FILE" > "$RUN_DIR/listed" 2>/dev/null || true
   for i in 1 2 3 4; do [[ -f $RUN_DIR/$i ]] || printf '[]\n' > "$RUN_DIR/$i"; done
   jq -sc --arg me "${me%%.*}" --rawfile listed "$RUN_DIR/listed" '
-    (try ($listed | fromjson | .hosts | arrays) catch []) as $have
+    ([$listed | fromjson? | .hosts? | arrays] | .[0] // [] | map(strings | {key: ., value: true}) | from_entries) as $have
     | add
     | map(select((.name | type) == "string" and (.name | test("\\A[A-Za-z0-9][A-Za-z0-9.-]{0,62}\\z"))))
-    | map(select(.name as $n | ($have | index($n)) == null
+    | map(select(.name as $n | ($have[$n] | not)
         and ($n | ascii_downcase) != ($me | ascii_downcase) and $n != "localhost"
         and (["constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable",
               "toLocaleString", "toString", "valueOf"] | index($n)) == null))
-    | reduce .[] as $h ([]; (map(.name) | index($h.name)) as $i
-        | if $i == null then . + [$h | .from = [.from]]
-          else .[$i].from |= (if index($h.from) then . else . + [$h.from] end)
-            | .[$i].offline |= (. or $h.offline) end)
-    | {ok: true, hosts: (sort_by(.name) | .[:100])}
+    | {ok: true, hosts: (group_by(.name) | .[:100] | map({name: .[0].name, offline: any(.[]; .offline),
+        from: (reduce .[].from as $f ([]; if index($f) then . else . + [$f] end))}))}
   ' "$RUN_DIR/1" "$RUN_DIR/2" "$RUN_DIR/3" "$RUN_DIR/4" || die "could not read the suggestions"
 }
 

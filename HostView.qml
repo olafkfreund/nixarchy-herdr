@@ -40,6 +40,7 @@ PanelKeyCatcher {
   property string message: ""
 
   readonly property var rows: rowsFor(HerdrStore.hostNames, suggestions)
+  property var listedBefore: []
   // By name, so a list that changes never moves the selection to another host.
   property string selected: ""
   property int lastIndex: -1
@@ -52,7 +53,7 @@ PanelKeyCatcher {
     results = ({})
     suggestions = []
     message = ""
-    pendingTest = ""
+    justAdded = ""
     pointerGate.reset()
     rowsMoved()
     refresh()
@@ -93,9 +94,18 @@ PanelKeyCatcher {
   // A selected name that is gone leaves nothing selected until you move, so no
   // key can hit the row that took its place.
   function rowsMoved() {
-    var kept = {}
-    for (var name in results) if (indexOfRow(name) >= 0) kept[name] = results[name]
-    if (Object.keys(kept).length !== Object.keys(results).length) results = kept
+    // One that left your list is not contacted any more, and what it still
+    // answers is dropped, also when it is back as a suggestion.
+    var left = listedBefore.filter(function (n) { return HerdrStore.hostNames.indexOf(n) < 0 })
+    listedBefore = HerdrStore.hostNames.slice()
+    var gone = Object.keys(results).filter(function (n) { return left.indexOf(n) >= 0 || indexOfRow(n) < 0 })
+    if (gone.length > 0) {
+      var kept = Object.assign({}, results), running = Object.assign({}, runs)
+      gone.forEach(function (n) { delete kept[n]; delete running[n] })
+      results = kept
+      runs = running
+      queue = queue.filter(function (n) { return gone.indexOf(n) < 0 })
+    }
     if (confirmName !== "" && HerdrStore.hostNames.indexOf(confirmName) < 0) endConfirm()
     var at = indexOfRow(selected)
     if (at >= 0) lastIndex = at
@@ -234,23 +244,27 @@ PanelKeyCatcher {
   function saved(action, ok) {
     var done = change
     change = null
-    // Not left to the file's watcher, which may be late.
-    HerdrStore.hostsReload()
-    if (!ok || !done || !opened) { rowsMoved(); return }
+    if (!ok || !done || !opened) return
     if (action === "hosts-add") {
       view.added()
-      pendingTest = done.name
-      testPending()
+      justAdded = done.name
+      selectAdded()
     }
   }
-  // The host just added: selected and tested once the store has read it.
-  property string pendingTest: ""
-  function testPending() {
-    if (pendingTest === "" || HerdrStore.hostNames.indexOf(pendingTest) < 0) return
-    var name = pendingTest
-    pendingTest = ""
-    select(indexOfRow(name))
-    test(name)
+  // The host just added, selected once the store has read it.
+  property string justAdded: ""
+  function selectAdded() {
+    if (justAdded === "" || HerdrStore.hostNames.indexOf(justAdded) < 0) return
+    select(indexOfRow(justAdded))
+    justAdded = ""
+  }
+
+  // The first read of herdr.json can end after the view opened, and an editor
+  // can add a host while it is open.
+  function hostsArrived() {
+    if (!opened) return
+    selectAdded()
+    HerdrStore.hostNames.forEach(function (n) { if (!view.results[n]) view.test(n) })
   }
 
   function activate() {
@@ -336,7 +350,7 @@ PanelKeyCatcher {
 
   Connections {
     target: HerdrStore
-    function onHostNamesChanged() { Qt.callLater(view.testPending) }
+    function onHostNamesChanged() { Qt.callLater(view.hostsArrived) }
   }
 
   PointerMoveGate { id: pointerGate; referenceItem: view.Window.contentItem }
