@@ -130,9 +130,10 @@ valid_session_name() {
 
 # Pane ids are herdr's own - "w1:p2" - and come back from the panel the same
 # way session names do, so they get the same treatment: checked for shape
-# before they reach a command line, refused rather than repaired.
+# before they reach a command line, refused rather than repaired. herdr takes
+# no `--` before one, so it may not start with a dash.
 valid_pane_id() {
-  [[ "${1-}" =~ ^[A-Za-z0-9_-]{1,32}:[A-Za-z0-9_-]{1,32}$ ]]
+  [[ "${1-}" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]{0,31}:[A-Za-z0-9_-]{1,32}$ ]]
 }
 
 # A directory someone else can write to is a directory that can hand this
@@ -854,12 +855,14 @@ cmd_list_remote() {
   (( rc == 0 )) || die "$(ssh_reason "$rc" "$RUN_DIR/remote.err")"
   windows=$(window_map || true)
   # An error from there is shown only if it is one `list` itself can give.
+  # `kind` marks a desktop-app row, whose keys act through this machine's hc:
+  # not for another host to claim.
   jq -sce --arg host "$HOST" --rawfile windows <(printf '%s' "$windows") '
     ($windows | split("\n") | map(select(length > 0) | split("\t"))
       | map({key: .[0], value: .[1]}) | from_entries) as $win
     | if length == 1 and (.[0] | type) == "object" then .[0] else error("shape") end
     | if .ok == true and (.sessions | type) == "array" and all(.sessions[]; type == "object") then
-        .sessions |= map(.host = $host
+        .sessions |= map(del(.kind) | .host = $host
                          | .windowAddress = ($win[$host + "/" + .name] // ""))
       elif .ok == false and (.error | type) == "string" and (.error | test("\\A(jq is not installed"
           + "|could not make a temporary directory|could not reach herdr"
@@ -976,8 +979,8 @@ cmd_focus() {
 
   # No `--` before the pane id: herdr does not take one, and valid_pane_id has
   # already refused anything but two runs of letters, digits, dash and
-  # underscore around a colon - so nothing here can arrive looking like an
-  # option in the first place.
+  # underscore around a colon, and a dash in front - so nothing here can
+  # arrive looking like an option in the first place.
   local -a focus_cmd=(herdr)
   [[ $name == default ]] || focus_cmd+=(--session "$name")
   focus_cmd+=(agent focus "$pane")

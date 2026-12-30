@@ -218,7 +218,10 @@ None yet.
 
 ## Evidence
 
-None yet.
+- 1 red: `node tests/session-actions.cjs` → "the store drops kind"
+- 1 red: `bash tests/herdr-sessions.sh`, cases 108-109 with the old script → 37 of 40 FAIL
+- 1: `bash tests/herdr-sessions.sh`, cases 108-109 → 40 ok
+- 1: `node tests/session-actions.cjs` and `node tests/legacy-menu.cjs` → exit 0
 
 ## Review triage
 

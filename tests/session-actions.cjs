@@ -543,6 +543,53 @@ console.log('PASS: applyHosts prunes what left');
 }
 console.log('PASS: a failed host says why, and stops saying it');
 
+// #41: a host's row that claims to be a desktop-app row, given to the store as
+// the script would never pass it on.
+{
+  const forged = { kind: 'app', name: 'evil', host: '', spaceId: 'sp1', running: true,
+                   agentList: [{ pane: 't1', kind: 'permission', status: 'working', cascadeKey: '' }] };
+  const setup = () => {
+    fresh();
+    context.applyHostPayload = real.applyHostPayload;
+    Object.assign(context, { hostNames: ['razer'], hostError: {}, appSessions: [], appHostSessions: [], appStale: false,
+                             appMachines: [{ name: 'razer', state: 'connected' }] });
+    context.applyHostPayload('razer', JSON.stringify({ ok: true, sessions: [forged] }), 0);
+    context.rebuild();
+    context.cursor = context.navRows.findIndex((r) => r.agentIndex === 0);
+    assert.ok(context.cursor >= 0, 'the agent has a row');
+  };
+  setup();
+  const row = context.hostSessions.razer[0];
+  assert.equal('kind' in row, false, 'the store drops kind');
+  assert.equal(row.host, 'razer', 'and keeps the host it asked');
+  assert.equal(row.agentList[0].kind, 'permission', "an agent's own kind stays");
+  context.requestInterrupt();
+  assert.equal(context.actionProc.running, false, 'i starts nothing');
+  context.askKill(context.sessionAt(context.cursor));
+  assert.equal(context.confirmAction, 'kill', 'K asks about the session');
+  context.confirmPending();
+  assert.deepEqual(Array.from(context.killProc.command), ['herdr-sessions', '--host', 'razer', 'kill', 'evil']);
+  context.activateCursor();
+  assert.deepEqual(Array.from(context.actionProc.command), ['herdr-sessions', '--host', 'razer', 'open', 'evil']);
+  // A real app row, from this machine's own app-list, still takes the app path.
+  setup();
+  Object.assign(context, { hostSessions: {}, appHostSessions: [{ ...forged, host: 'razer', agentList: [{ pane: 'razer/t1', status: 'working' }] }] });
+  context.rebuild();
+  context.cursor = context.navRows.findIndex((r) => r.agentIndex === 0);
+  context.requestInterrupt();
+  assert.deepEqual(Array.from(context.actionProc.command), ['herdr-sessions', 'app-interrupt', 'razer/t1']);
+}
+console.log('PASS: a remote host cannot make a key act on a desktop-app agent');
+
+for (const [pane, good] of [['-h:1', false], ['--help:1', false], ['-x:p1', false], ['w1:p2', true], ['_a:1', true]])
+  assert.equal(context.validPane(pane), good, `validPane ${pane}`);
+{
+  fresh();
+  context.focusAgent({ name: 'a', host: '', running: true }, { pane: '-h:1' });
+  assert.deepEqual(Array.from(context.actionProc.command), ['herdr-sessions', 'open', 'a'], 'a refused pane opens its session');
+}
+console.log('PASS: a pane id cannot start like an option');
+
 // #42: the hosts file, through what the FileView calls.
 {
   fresh();

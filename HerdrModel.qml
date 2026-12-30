@@ -200,7 +200,7 @@ Item {
   // Pane ids are herdr's own opaque handles - "w1:p2" - and travel back out
   // as an argument the same way names do.
   function validPane(pane) {
-    return /^[A-Za-z0-9_-]{1,32}:[A-Za-z0-9_-]{1,32}$/.test(String(pane))
+    return /^[A-Za-z0-9_][A-Za-z0-9_-]{0,31}:[A-Za-z0-9_-]{1,32}$/.test(String(pane))
   }
 
   // The same fence as valid_hc_address in the script.

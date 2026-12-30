@@ -171,6 +171,14 @@ const vm = require('node:vm');
   Object.assign(m.herd, { sessionAt: () => ({ name: 's', host: '' }), hostAtCursor: () => '' });
   reset(); m.beginInput('new'); m.newField.text = 'plain'; m.submitNew();
   assert.deepEqual(Array.from(m.herd.started), ['plain'], 'a classic row still makes a session');
+  // A host's row as the store keeps it, without a kind: `a` and `n` stay with herdr.
+  const remoteRow = { name: 'evil', host: 'razer', spaceId: 'sp1' };
+  Object.assign(m.herd, { sessionAt: () => remoteRow, agentAt: () => ({ pane: 't1', title: 'x' }), hostAtCursor: () => 'razer' });
+  reset(); m.beginInput('prompt'); m.newField.text = 'go'; m.submitPrompt(true);
+  assert.deepEqual(Array.from(m.promptProc.command), ['herdr-sessions', '--host', 'razer', 'prompt', 'evil', 't1']);
+  m.promptProc.running = false; m.root.awaitingExit = false;
+  reset(); m.beginInput('new'); m.newField.text = 'plain'; m.submitNew();
+  assert.deepEqual(Array.from(m.herd.started), ['plain'], 'n on it makes a session');
   console.log('PASS: an app prompt and new route to the app path with captured targets');
 }
 console.log('PASS: the menu input line');

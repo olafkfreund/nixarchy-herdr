@@ -1675,4 +1675,30 @@ head -c 1100000 /dev/zero | tr '\0' '\n' >> "$tmp/old/session.json"
 out=$("$script" list)
 check "107 an oversized file: still listed, no projects" jq -e '.sessions[0].name == "old" and .sessions[0].projects == []' <<<"$out"
 
+# Case 108: a host cannot pass its rows off as desktop-app rows (#41).
+reset
+out=$(FAKE_SSH_OUT='{"ok":true,"sessions":[{"kind":"app","name":"evil","host":"","spaceId":"sp1","running":true,"agentList":[{"pane":"t1","kind":"permission"}]}]}' \
+  "$script" --host h1 list)
+check "108 a remote row has no kind, and the host that was asked" jq -e '
+  .ok and (.sessions | length) == 1 and (.sessions[0] | (has("kind") | not) and .host == "h1" and .name == "evil")' <<<"$out"
+check "108 an agent keeps its own kind" jq -e '.sessions[0].agentList[0].kind == "permission"' <<<"$out"
+
+# Case 109: a pane id never starts like an option.
+reset
+for pane in -h:1 --help:1 -x:p1; do
+  for at in "" h1; do
+    for action in focus explain prompt; do
+      : > "$FAKE_LOG"
+      out=$(printf hi | "$script" ${at:+--host "$at"} "$action" s1 "$pane")
+      check "109 $action refuses $pane${at:+ on $at}" error_is "not a pane id"
+      check "109 $action $pane${at:+ on $at} called nothing" test ! -s "$FAKE_LOG"
+    done
+  done
+done
+for pane in w1:p2 _a:1; do
+  : > "$FAKE_LOG"
+  "$script" explain s1 "$pane" >/dev/null
+  check "109 $pane still reaches herdr" grep -qxF -- "$pane" "$FAKE_LOG"
+done
+
 exit "$failed"

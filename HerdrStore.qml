@@ -355,7 +355,12 @@ Singleton {
     var data = null
     try { data = JSON.parse(text) } catch (e) { data = null }
     if (data && data.ok === true && !(code > 0) && Array.isArray(data.sessions)) {
-      next[host] = data.sessions
+      // Only this machine's app-list makes desktop-app rows, whose keys act here.
+      next[host] = data.sessions.map(function (s) {
+        var row = Object.assign({}, s, { host: host })
+        delete row.kind
+        return row
+      })
       state[host] = data.sessions.some(function (s) { return s.running }) ? "ok" : "empty"
       if (data.missing === true) errors[host] = host + ": herdr is not installed"
     } else {
