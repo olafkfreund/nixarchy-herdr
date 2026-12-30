@@ -207,8 +207,9 @@ Item {
   function targetStatus() {
     var t = root.promptTarget
     if (!t) return "unknown"
-    for (var i = 0; i < herd.sessions.length; i++) {
-      var s = herd.sessions[i]
+    // The whole list: a filter may hide the target meanwhile.
+    for (var i = 0; i < herd.allSessions.length; i++) {
+      var s = herd.allSessions[i]
       if ((s.kind === "app") !== (t.kind === "app")) continue
       if ((t.kind === "app" ? s.spaceId : s.name) !== t.session || String(s.host || "") !== t.host) continue
       var agents = s.agentList || []

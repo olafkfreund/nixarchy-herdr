@@ -77,7 +77,11 @@ Item {
   readonly property color working: themeColor("herdr.working", "#D6A84B")
   readonly property color workingForeground: themeColor("herdr.working", root.accent)
 
+  // What is drawn and what the keys act on. With a filter on it is a part of
+  // allSessions, which only totals and later look-ups of one row should read.
   property var sessions: []
+  property var allSessions: []
+  property string filterText: ""
 
   // Other machines, named in ~/.config/omarchy/herdr.json as
   // { "hosts": ["razer"] }. Only a surface that asks for them polls them: the
@@ -297,11 +301,12 @@ Item {
     // The cursor follows what it is on, not the number of the row: a refresh
     // that re-sorts the list must not move it onto a different session.
     var oldKey = cursor >= 0 ? rowKey(sessions, rowAt(cursor)) : ""
-    var rows = navRowsFor(all)
+    var shown = filterRows(all, filterText)
+    var rows = navRowsFor(shown)
     var found = -1
     if (oldKey !== "")
       for (var r = 0; r < rows.length; r++)
-        if (rowKey(all, rows[r]) === oldKey) { found = r; break }
+        if (rowKey(shown, rows[r]) === oldKey) { found = r; break }
 
     var running = 0, agents = 0, blocked = 0, done = 0, working = 0, unreadable = 0
     for (var k = 0; k < all.length; k++) {
@@ -315,7 +320,8 @@ Item {
       working += session.working || 0
     }
 
-    sessions = all
+    allSessions = all
+    sessions = shown
     runningCount = running
     agentCount = agents
     blockedCount = blocked
@@ -324,6 +330,9 @@ Item {
     unreadableCount = unreadable
     var moved = found >= 0 && found !== cursor
     if (found >= 0) cursor = found
+    // Filtered out by a poll: select nothing, or the next key would act on
+    // whichever row took its place.
+    else if (filterText !== "") cursor = -1
     else if (cursor > rows.length - 1) cursor = rows.length - 1
 
     // Not placed while there is no row yet: the first may come from a host.
@@ -341,6 +350,69 @@ Item {
   }
 
 
+
+  // The rows in which every word of the text occurs, anywhere and in any order.
+  // A session keeps the agents that match, in a copy, and its own totals.
+  function filterRows(all, text) {
+    var words = text.toLowerCase().split(/\s+/).filter(function (w) { return w !== "" })
+    if (words.length === 0) return all
+    var has = function (parts) {
+      var hay = parts.join("\n").toLowerCase()
+      return words.every(function (w) { return hay.indexOf(w) >= 0 })
+    }
+    var out = []
+    all.forEach(function (s) {
+      var own = [s.host, sessionLabel(s), s.name].concat(s.projects || [],
+        s.kind === "app" ? "desktop app" : "", s.running ? "" : "stopped")
+      var agents = s.agentList || []
+      if (agents.length === 0) { if (has(own)) out.push(s); return }
+      var kept = agents.filter(function (a) {
+        return has(own.concat(cleanTitle(a.title), agentPlace(a), a.status, agentNote(a.status, a.kind)))
+      })
+      if (kept.length === agents.length) out.push(s)
+      else if (kept.length > 0) out.push(Object.assign({}, s, { agentList: kept }))
+    })
+    return out
+  }
+
+  // Typing keeps the selected row while it matches, and else takes the one that
+  // wants the most.
+  function setFilter(text) {
+    if (text === filterText) return
+    filterText = text
+    rebuild()
+    if (cursor < 0 && opened) cursor = bestRow()
+    if (cursor < 0) return
+    cursorPlaced = true
+    var row = rowAt(cursor)
+    if (row) showRow(row.sessionIndex, row.agentIndex)
+  }
+
+  // What the badge counts, in the order Tab visits them; 0 is not calling.
+  function agentCalls(status) {
+    return status === "blocked" ? 1 : status === "error" ? 2 : status === "done" ? 3 : 0
+  }
+
+  // "2 of 9", in rows the arrow keys walk, and who is calling from behind it.
+  function filterNote() {
+    if (filterText.trim() === "") return ""
+    var calling = function (list) {
+      return list.reduce(function (n, s) {
+        return n + (s.agentList || []).filter(function (a) { return agentCalls(a.status) > 0 }).length
+      }, 0)
+    }
+    var hidden = calling(allSessions) - calling(sessions)
+    return navRows.length + " of " + navRowsFor(allSessions).length
+      + (hidden > 0 ? " \u00b7 " + hidden + " hidden " + (hidden === 1 ? "needs you" : "need you") : "")
+  }
+
+  function hiddenByFilter(session) {
+    var key = sessionKey(session)
+    var count = function (list) {
+      return list.reduce(function (n, s) { return sessionKey(s) === key ? n + (s.agentList || []).length : n }, 0)
+    }
+    return count(allSessions) - count(sessions)
+  }
 
   // Starts the script for one action. Returns false, with the reason in
   // actionError, when it cannot start. Kill has its own slot; runs live in HerdrActions and outlive this model.
@@ -477,8 +549,8 @@ Item {
     // there now, and only if it is still what was asked about.
     var current = null
     var key = sessionKey(target)
-    for (var i = 0; i < sessions.length; i++)
-      if (sessionKey(sessions[i]) === key) current = sessions[i]
+    for (var i = 0; i < allSessions.length; i++)
+      if (sessionKey(allSessions[i]) === key) current = allSessions[i]
     if (action === "appkill") {
       var live = current && agent && (current.agentList || []).some(function (a) { return a.pane === agent.pane })
       if (!live) { actionError = String(agent ? agent.pane : "agent") + " changed; nothing done"; return }
@@ -509,8 +581,10 @@ Item {
     if (confirmAction === "delete")
       return "Delete " + sessionLabel(confirmTarget)
         + "? Everything herdr kept for this session goes with it."
+    var hidden = hiddenByFilter(confirmTarget)
     return "Kill the server for " + sessionLabel(confirmTarget)
       + "? Nothing running inside it is asked to stop first."
+      + (hidden > 0 ? " The filter hides " + hidden + " of its agents." : "")
   }
 
   // What the arrow keys walk: the agents, in the order they are drawn, not the
@@ -697,6 +771,7 @@ Item {
   // Why there is nothing in the list. Hosts count in the menu only: the bar
   // panel never asks them. "" when the error line already says it.
   function emptyText() {
+    if (allSessions.length > 0) return "Nothing matches. Esc clears the filter."
     if (!reachable) return ""
     if (!listed || (herdrMissing && hcAvailable && !appListed)) return "Looking for sessions\u2026"
     var hosts = remote ? hostNames : []
@@ -1213,6 +1288,7 @@ Item {
     } else {
       closeConfirm()
       hideExplain()
+      setFilter("")
       cursor = -1
       cursorPlaced = false
     }
