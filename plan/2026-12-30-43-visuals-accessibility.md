@@ -277,6 +277,8 @@ None yet.
 
 - 1 red: `node tests/session-actions.cjs` → "Missing function: hostWord"; `node tests/ui-card.cjs` → AssertionError
 - 1: all eight `tests/*.cjs`, `bash tests/shared-store.sh` and `bash tests/qml-load.sh` → exit 0
+- 2 red: `bash tests/card-view.sh` with the old list → "the scroll position after a poll: got 0, want 300"
+- 2: `bash tests/card-view.sh`, three times → exit 0 each; `node tests/session-actions.cjs` → exit 0
 
 ## Review triage
 

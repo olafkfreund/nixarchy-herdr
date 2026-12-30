@@ -343,7 +343,12 @@ PanelKeyCatcher {
       width: parent.width
       visible: panel.sessions.length > 0
       clip: true
-      model: panel.sessions
+      // A plain array would reset the list on every poll: scroll position, hover
+      // and all. This one follows each row by its id and only changes the data.
+      model: ScriptModel {
+        values: panel.sessions
+        objectProp: "rowId"
+      }
       spacing: Style.space(1)
       boundsBehavior: Flickable.StopAtBounds
       flickableDirection: Flickable.VerticalFlick
@@ -352,7 +357,12 @@ PanelKeyCatcher {
 
       // Grows with what it holds and stops at whatever the card has left
       // once the header and the footer have had their share.
-      height: Math.min(contentHeight, card.listCap)
+      // A step behind contentHeight: rows come and go one by one, and a direct
+      // binding would run into itself and stop at the wrong height.
+      property real wanted: 0
+      function fit() { wanted = contentHeight }
+      onContentHeightChanged: Qt.callLater(fit)
+      height: Math.min(wanted, card.listCap)
 
       delegate: Rectangle {
         id: row

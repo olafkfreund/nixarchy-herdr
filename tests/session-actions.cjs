@@ -642,6 +642,25 @@ console.log('PASS: host lines stay short, and an empty card says which case it i
 }
 console.log('PASS: a remote host cannot make a key act on a desktop-app agent');
 
+// #43: two rows alike from a host. The first is the only one there is, so a
+// confirmation can never land on the other.
+{
+  fresh();
+  context.applyHostPayload = real.applyHostPayload;
+  Object.assign(context, { hostNames: ['razer'], hostError: {}, appSessions: [], appHostSessions: [] });
+  const twin = (running, title) => ({ name: 'twin', running, agentList: [{ pane: 'w1:p1', title, status: 'idle' }] });
+  const poll = (...rows) => { context.applyHostPayload('razer', JSON.stringify({ ok: true, sessions: rows }), 0); context.rebuild(); };
+  poll(twin(true, 'first'), twin(false, 'second'));
+  assert.deepEqual(context.sessions.map((x) => x.agentList[0].title), ['first'], 'one row per key');
+  context.askKill(context.sessions[0]);
+  assert.equal(context.confirmAction, 'kill');
+  poll(twin(false, 'second'));
+  context.confirmPending();
+  assert.equal(context.killProc.running, false, 'the row that was asked about is gone: nothing runs');
+  assert.match(context.actionError, /changed; nothing done/);
+}
+console.log('PASS: two rows with one key are one row');
+
 for (const [pane, good] of [['-h:1', false], ['--help:1', false], ['-x:p1', false], ['w1:p2', true], ['_a:1', true]])
   assert.equal(context.validPane(pane), good, `validPane ${pane}`);
 {

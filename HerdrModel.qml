@@ -289,6 +289,11 @@ Item {
       }
       all = all.concat(appHostSessions)
     }
+    // One row per key: the cursor, a confirmation and the list all look a row
+    // up by it. herdr has no two alike, but a host could send them.
+    var seen = ({})
+    all = all.map(function (s) { return Object.assign({}, s, { rowId: "row " + sessionKey(s) }) })
+      .filter(function (s) { return seen[s.rowId] ? false : (seen[s.rowId] = true) })
 
     // The cursor follows what it is on, not the number of the row: a refresh
     // that re-sorts the list must not move it onto a different session.
@@ -322,7 +327,8 @@ Item {
     if (found >= 0) cursor = found
     else if (cursor > rows.length - 1) cursor = rows.length - 1
 
-    if (opened && !cursorPlaced) {
+    // Not placed while there is no row yet: the first may come from a host.
+    if (opened && !cursorPlaced && rows.length > 0) {
       cursor = bestRow()
       cursorPlaced = true
       var row = rowAt(cursor)
