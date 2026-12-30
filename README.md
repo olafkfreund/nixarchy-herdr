@@ -5,9 +5,15 @@
 Your [herdr](https://herdr.dev) sessions and the coding agents inside them, on
 a keybind, in the Omarchy shell. Across machines, not just this one.
 
-- **`SUPER + SHIFT + H`** opens a menu of every session and agent, here and on
-  the hosts you list, and lands you on an agent's pane without starting a new
-  session.
+![The menu: reading what an agent asks, jumping to the next agent that needs you, filtering the list, and the page of hosts](assets/menu.gif)
+
+- **One key** opens a menu of every session and agent, here and on the hosts you
+  list, and lands you on an agent's pane without starting a new session. It is
+  `SUPER + ALT + H` on nixarchy, and `SUPER + SHIFT + H` if you follow the
+  [install steps](#installing-it) on plain Omarchy.
+- **`Tab`** goes to the next agent that needs you, and **`v`** shows what it said
+  without going there.
+- **`/`** filters the list, and **`m`** manages your hosts.
 - **`n`** creates a session, locally or on another host.
 - **`a`** sends a short prompt to an agent and shows its answer, without
   leaving what you are doing.
@@ -26,12 +32,24 @@ Herdr runs one server per named session. They are easy to start and they never
 stop by themselves, because closing a window detaches rather than ends the
 session. So they pile up unseen, on more than one machine.
 
-![The Herdr panel open on a desktop, listing four sessions with the agents inside each](assets/screenshot.png)
+## What's new
+
+- **1.10** Your hosts have a page: `m` shows each one's herdr version and whether its
+  config is valid, and adds or removes hosts. It suggests machines from your ssh config,
+  Tailscale, herdr and hc.
+- **1.9** `v` shows the last 40 lines of an agent's terminal, on any machine. It only
+  reads: a finished agent stays marked as finished.
+- **1.8** `/` filters the list by host, project, title or status. `Tab` goes to the next
+  agent that needs you.
+- **1.7** Every state has a shape as well as a colour, a refresh no longer moves the list
+  under you, and a host that does not answer has a line of its own with the reason.
 
 ## The menu
 
-`SUPER + SHIFT + H` opens it on the screen you are working on, and the same
-chord or `Esc` closes it. Its text and width follow your theme's font size
+![The menu, listing sessions here and on a workstation, with two agents that need you](assets/menu.png)
+
+Its key ([see below](#opening)) opens it on the screen you are working on, and the same
+key or `Esc` closes it. Its text and width follow your theme's font size
 and the monitor's scale, like the rest of the desktop, and it stays below the
 bar. It lists this machine's sessions first, then each
 host in `~/.config/omarchy/herdr.json`, with every remote row named
@@ -76,7 +94,7 @@ one poll, however many monitors you have. Each keeps its own cursor and scope.
 
 | Key | Does |
 | --- | --- |
-| `SUPER + SHIFT + H` | Open the menu on the screen you are using; press again to close |
+| `SUPER + ALT + H` on nixarchy, `SUPER + SHIFT + H` from the [install steps](#installing-it) | Open the menu on the screen you are using; press again to close |
 | Click the bar icon | Open the dropdown panel (this machine's sessions only) |
 | Middle-click the bar icon | Refresh the bar counts |
 
@@ -116,6 +134,8 @@ Dropdown panel only:
 
 ### Reading an agent's output (after `v`)
 
+![An agent's last lines below its row: it asks whether to run a migration](assets/peek.png)
+
 The end of the agent's terminal appears below its row, with the time it was read. It
 only reads: nothing is sent to the agent, and a finished agent stays marked as finished,
 which going to it would end. It is read again only when you press `v` again.
@@ -124,6 +144,8 @@ which going to it would end. It is read again only when you press `v` again.
 On a pinned panel, remember that others can see it in a screen share.
 
 ### Your hosts (after `m`)
+
+![The page of hosts: one is fine, one has an issue in its config, one refuses the login, and two are suggestions](assets/hosts.png)
 
 Your hosts come first, each with its herdr version and whether its herdr config is valid,
 or why it did not answer. Below them are machines you could add, from your `~/.ssh/config`,
@@ -145,6 +167,8 @@ terminal: the menu cannot answer ssh's questions, and it never accepts a new hos
 its own. If your ssh config accepts new keys by itself, that applies here too.
 
 ### Filtering (after `/`)
+
+![The list filtered by "api", which also says that two hidden agents need you](assets/filter.png)
 
 Type words in any order. A row stays when every word occurs in its host, session,
 project, workspace, tab, title or status: `razer billing`, `needs you`, `stopped`.
@@ -191,8 +215,7 @@ follow it. The bar badge does not scale.
 
 ### In Omarchy's menus
 
-`SUPER + SHIFT + H` appears in Omarchy's **Keybindings** menu under the
-description given in `bindings.lua`. The keys above only exist while the menu
+The menu's key appears in Omarchy's **Keybindings** menu, with its description. The keys above only exist while the menu
 has the keyboard, so they are not Hyprland bindings, and binding them would
 take those letters from every window. Instead, `bin/herdr-menu-keys` shows
 them as a searchable sheet, the way Omarchy's **Learn → Herdr** and
@@ -397,10 +420,15 @@ Position, size and screen are kept in this widget's own entry in `~/.config/omar
 
 It follows the theme, so it reads the same on a light one:
 
-![The same panel on a light theme, with every status colour still legible](assets/screenshot-light.png)
+![The menu on a light theme, with every status colour still legible](assets/menu-light.png)
 
-The data script has a demo mode, so a screenshot never carries real project
-names or agent titles and looks the same in a year:
+![The page of hosts on a light theme](assets/hosts-light.png)
+
+`docs/capture.sh` takes all of these again. It draws the real menu off screen, with
+invented data and in temporary folders, so it touches no session, host or setting of yours.
+
+For a picture of your own desktop, the data script has a demo mode, so it never carries
+real project names or agent titles:
 
 ```bash
 bin/herdr-sessions demo on
