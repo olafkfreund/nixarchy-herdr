@@ -2398,6 +2398,11 @@ check "117 no content in an argument" test -z "$(grep -F -e MARKER -e "$(base64 
 far_write
 check "117 a second save from the old state" error_is "h1: the file changed on the host while you were editing"
 
+# On Ubuntu 26.04 readlink answers an empty name with the current folder.
+mkdir -p "$tmp/uutils"; real_readlink=$(command -v readlink)
+printf '#!/bin/bash\n[[ -n ${!#} ]] || exec pwd\nexec %q "$@"\n' "$real_readlink" > "$tmp/uutils/readlink"; chmod +x "$tmp/uutils/readlink"
+new_host; far_read; PATH="$tmp/uutils:$PATH" far_write
+check "117 saved where readlink takes an empty name" jq -e '.ok and .saved' <<<"$out"
 # Three saves in one second: the clock stands still.
 mkdir -p "$tmp/clock"; printf '#!/bin/sh\necho 20260101T000000Z\n' > "$tmp/clock/date"; chmod +x "$tmp/clock/date"
 new_host; for i in 1 2 3; do printf '# %s\n' "$i" > "$conf"; far_read; PATH="$tmp/clock:$PATH" far_write; done

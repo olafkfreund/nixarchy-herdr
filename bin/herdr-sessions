@@ -49,7 +49,9 @@ readonly CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-herdr"
 readonly DEMO_FILE="$CACHE_DIR/demo"
 # Empty when this script arrived on stdin (`bash -s` on a remote host), which
 # is the one place it never needs to send itself anywhere.
-SCRIPT="$(readlink -f -- "${BASH_SOURCE[0]:-}" 2>/dev/null || true)"
+# Not asked for an empty name: some readlinks answer that with the current folder.
+SCRIPT=""
+[[ -z ${BASH_SOURCE[0]:-} ]] || SCRIPT="$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || true)"
 readonly SCRIPT
 # Empty means this machine; otherwise an ssh host every action is run against.
 HOST=""

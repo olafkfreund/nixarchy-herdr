@@ -184,11 +184,13 @@ Revert the PR. Older versions ignore what stays: backups on hosts, `config.lock`
 - Step 1: a backup is named after the real file (`<name>.bak-<UTC time>`), which is not `config.toml` when a link leads elsewhere.
 - Step 1: the answer of `config-read` also has `there`, because an empty file and no file have the same bytes.
 - Step 1: the group is kept as well as the permissions, and both come from what was read, not from the live file.
+- Step 1: found by CI on Ubuntu 26.04: `readlink -f ""` answers with the current folder there, so the script did not see that it came over ssh, and refused every save. It no longer asks for an empty name (`bin/herdr-sessions`).
 - Step 5: `bwrap` gives sshd another `/etc/passwd`, so the user's own shell and home take no part. Without it the test is skipped.
 
 ## Evidence
 
 - 1: `bash tests/herdr-sessions.sh` in parts → 744 ok, 0 failed; cases 117 to 119 are new
+- 1: cases 117 to 120 in an Ubuntu 26.04 container → saved; two cases failed once when this machine's disk stalled over 5 s, and passed when repeated
 - 1 red: `bash tests/herdr-sessions.sh` on copies without the lock, the second look, the identity in the state, the candidate's last check, the deadline and the exit status → a case fails in each
 - 2: `bash tests/herdr-sessions.sh` → cut off at five points, a lost answer, a late writer, 256 KB; the cases of `list` and `health` unchanged
 - 2 red: `bash tests/herdr-sessions.sh` on a copy that does not send the file, and on one that does not compare what arrived → a case fails in each
