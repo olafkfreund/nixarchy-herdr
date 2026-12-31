@@ -101,7 +101,8 @@ Item {
     readonly property real buttonHeight: Math.max(Style.space(16),
       Math.min(Math.round(Style.space(34) * root.textScale), Math.floor(room - lineHeight)))
 
-    shadowSection: "popups"
+    // Omarchy 4.6.3 has no shadows, and QML refuses a property that is not there.
+    Component.onCompleted: if ("shadowSection" in dialog) dialog["shadowSection"] = "popups"
     width: Math.min(parent.width - margin * 2, Math.round(Style.space(370) * root.textScale))
     height: contentTopInset + contentBottomInset + gap + buttonHeight + question.height
     anchors.centerIn: parent
