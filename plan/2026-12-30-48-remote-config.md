@@ -191,6 +191,18 @@ Revert the PR. Older versions ignore what stays: backups on hosts, `config.lock`
 - 2 red: `bash tests/herdr-sessions.sh` on a copy that does not send the file, and on one that does not compare what arrived → a case fails in each
 - 3: `bash tests/herdr-sessions.sh`, case 120, in a pseudo-terminal → 57 ok, 0 failed
 - 3 red: `bash tests/herdr-sessions.sh` on copies that send the live file, take Enter as yes, drop a newer copy, show raw text or edit a managed file → a case fails in each
+- 4: `bash tests/host-view.sh` → all cases pass, `config` is new
+- 5: `bash tests/config-ssh.sh` → 20 ok, 0 failed, over a real sshd on loopback
+- 6: `node tests/docs.cjs` → docs ok; without `e` in README, AGENTS.md or the sheet it fails
+- O1: `bash tests/host-view.sh` → one start for a host, none for a suggestion; case 120 for the editor
+- O2: `bash tests/herdr-sessions.sh` → case 120
+- O3: `bash tests/herdr-sessions.sh` → case 117, five ways not to be accepted
+- O4: `bash tests/herdr-sessions.sh` → case 118, four changes at two moments
+- O5: `bash tests/config-ssh.sh` → the connection cut during the check: one whole file; cases 117 to 120
+- O6: `bash tests/herdr-sessions.sh` → cases 117 and 119
+- O7: `bash tests/herdr-sessions.sh` → cases 118 and 120
+- O8: `bash tests/herdr-sessions.sh` → cases 117 to 120
+- O9: `node tests/docs.cjs` → docs ok
 
 ## Review triage
 

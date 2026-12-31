@@ -274,6 +274,14 @@ PanelKeyCatcher {
     else save("hosts-add", row.name)
   }
 
+  // The script opens a terminal for the edit; the menu is in its way then.
+  function editConfig() {
+    var row = current()
+    if (!row || change) return
+    message = row.listed ? "" : "add the host first, then edit its config"
+    if (row.listed) panel.launch("config-open", row.name, "", undefined, true)
+  }
+
   function askRemove() {
     var row = current()
     if (!row || !row.listed || change) return
@@ -296,6 +304,7 @@ PanelKeyCatcher {
   function handleTextKey(t, modifiers) {
     if (modifiers & (Qt.AltModifier | Qt.MetaModifier)) return
     if (t === "t") { if (current()) test(selected) }
+    else if (t === "e") editConfig()
     else if (t === "n") { if (!change) view.nameRequested() }
     else if (t === "r") refresh()
     else if (t === "+" || t === "=") panel.textBigger()
@@ -530,7 +539,7 @@ PanelKeyCatcher {
       id: hint
       width: parent.width
       // A line breaks between two keys, not between a key and what it does.
-      text: ["Enter add or test", "t test", "n type a name", "x remove", "r refresh", "Esc back"]
+      text: ["Enter add or test", "t test", "e edit its herdr config", "n type a name", "x remove", "r refresh", "Esc back"]
         .map(function (s) { return s.replace(/ /g, "\u00a0") }).join(" · ")
       textFormat: Text.PlainText
       wrapMode: Text.Wrap

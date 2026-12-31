@@ -155,6 +155,23 @@ ShellRoot {
       add(function () { key("j"); key("x") }, settled, function () {
         return same([view.selected, view.confirmName], ["gamma", ""], "a suggestion cannot be removed")
       })
+    } else if (which === "config") {
+      var edits = function () { return calls().filter(function (l) { return / config-open/.test(l) }) }
+      openView()
+      add(function () { key("j"); key("j"); key("e") }, settled, function () {
+        return same([view.selected, edits(), view.errorText, menu.opened], ["gamma", [], "add the host first, then edit its config", true], "a suggestion")
+      })
+      add(function () { key("k"); key("x") }, function () { return question.activeFocus }, yes)
+      add(function () { key("e") }, settled, function () { return same(edits(), [], "nothing while a question is open") })
+      add(function () { key(Qt.Key_Escape) }, function () { return view.activeFocus }, yes)
+      add(function () { sh.go("touch '" + dir + "/no-terminal'") }, settled, yes)
+      add(function () { key("e") }, function () { return view.errorText === "no terminal available" }, function () {
+        return same([edits(), menu.opened, menu.hostsOpen], [["--host beta config-open "], true, true], "a failure leaves the menu open")
+      })
+      add(function () { sh.go("rm '" + dir + "/no-terminal'") }, settled, yes)
+      add(function () { key("e") }, function () { return !menu.opened }, function () {
+        return same(edits().length, 2, "one start for one key press") && same(saves(), [], "the host list is left alone")
+      })
     } else if (which === "reading") {
       // A read that still holds the old list when the change is saved.
       var old = ""

@@ -42,6 +42,9 @@ case "$*" in
     echo "$*" >> "$TEST_DIR/calls"; hold "$2" health
     if [[ -e $TEST_DIR/health-$2 ]]; then cat "$TEST_DIR/health-$2"
     else echo '{"ok":true,"version":"0.9.5","config":"ok","note":""}'; fi ;;
+  "--host "*" config-open "*)
+    echo "$*" >> "$TEST_DIR/calls"
+    if [[ -e $TEST_DIR/no-terminal ]]; then echo '{"ok":false,"error":"no terminal available"}'; else echo '{"ok":true}'; fi ;;
   hosts-add*|hosts-remove*)
     echo "$*" >> "$TEST_DIR/calls"; hold save save
     exec "$REAL_SCRIPT" "$@" ;;
@@ -98,7 +101,7 @@ run() { # <case> <theme: dark|light> <text size> [shell copy]
 shots=${1-}
 [[ -z $shots ]] || { mkdir -p "$shots"; shots=$(cd "$shots" && pwd); }
 pids=()
-for c in keys remove busy save unload; do run "$c" dark 1.0 & pids+=($!); done
+for c in keys remove config busy save unload; do run "$c" dark 1.0 & pids+=($!); done
 run reading dark 1.0 & pids+=($!)
 run nowatch dark 1.0 nowatch & pids+=($!)
 run orphan dark 1.0 nowatch & pids+=($!)

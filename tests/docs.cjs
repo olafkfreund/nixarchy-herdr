@@ -28,8 +28,8 @@ for (const f of files) assert.ok(linked.split('\n').includes(f) || qml.includes(
 
 const readme = read('README.md');
 const news = readme.split('## What\'s new')[1].split('\n## ')[0];
-for (const v of ['1.11', '1.10', '1.9', '1.8', '1.7']) assert.match(news, new RegExp(`^- \\*\\*${v.replace('.', '\\.')}\\*\\*`, 'm'), `What's new: ${v}`);
-assert.equal(JSON.parse(read('manifest.json')).version.split('.').slice(0, 2).join('.'), '1.11', 'What\'s new covers this version');
+for (const v of ['2.0', '1.11', '1.10', '1.9', '1.8', '1.7']) assert.match(news, new RegExp(`^- \\*\\*${v.replace('.', '\\.')}\\*\\*`, 'm'), `What's new: ${v}`);
+assert.equal(JSON.parse(read('manifest.json')).version.split('.').slice(0, 2).join('.'), '2.0', 'What\'s new covers this version');
 
 // Each key beside the installation it belongs to, in the opening and in the table.
 const intro = readme.split('\n## ')[0];
@@ -52,4 +52,12 @@ assert.match(section, /this machine only/); assert.match(section, /need the widg
 assert.match(agents, /needs the bar widget, this machine only/);
 assert.match(readme, /^\| `,` \| Settings/m);
 assert.match(read('bin/herdr-menu-keys'), /^, +→ Settings/m);
+// Editing a host's config: the key, and what a person has to know before using it.
+const hosts = readme.split('### Your hosts (after `m`)')[1].split('\n### ')[0];
+assert.match(hosts, /^\| `e` \| Edit/m, 'README: e');
+const sheet = require('node:child_process').execFileSync('bash', [`${root}bin/herdr-menu-keys`, '--print'], { encoding: 'utf8' });
+assert.match(sheet.split('── Hosts (after m)')[1].split('\n── ')[0], /^e +→ Edit/m, 'the key sheet: e');
+assert.match(read('AGENTS.md'), /`e` on a host in the menu/, 'AGENTS.md: e');
+const editing = readme.split('### Editing a host\'s herdr config (after `e`)')[1].split('\n### ')[0].replace(/\s+/g, ' ');
+for (const w of [/NixOS or Home Manager/, /\.bak-/, /herdr server reload-config/, /`flock`/, /access lists/i, /at the same moment/]) assert.match(editing, w);
 console.log('docs ok');

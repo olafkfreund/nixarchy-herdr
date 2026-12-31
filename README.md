@@ -34,6 +34,9 @@ session. So they pile up unseen, on more than one machine.
 
 ## What's new
 
+- **2.0** `e` on a host opens its herdr config in your own editor, on this machine. You see
+  what would change and are asked. The herdr on that host checks the file before it is put
+  in place, and the old one is kept.
 - **1.11** `,` opens a settings page. It can turn on desktop notifications for an agent that
   needs you, or also for one that is done; set how often this machine is asked; and stop
   the blinking dot. Notifications are off until you turn them on.
@@ -161,6 +164,7 @@ when you test it, or after you add it.
 | `↓` / `j`, `↑` / `k` | Next or previous line |
 | `Enter` | Add the suggestion, or test the host again |
 | `t` | Test the selected machine |
+| `e` | Edit that host's herdr config in a terminal ([below](#editing-a-hosts-herdr-config-after-e)) |
 | `n` | Type a name to add |
 | `x` | Remove the host from your list; asks first, and changes nothing on that machine |
 | `r` | Look for suggestions and test your hosts again |
@@ -169,6 +173,27 @@ when you test it, or after you add it.
 If it says **ssh login refused** or **host key not accepted**, run `ssh <name>` once in a
 terminal: the menu cannot answer ssh's questions, and it never accepts a new host key on
 its own. If your ssh config accepts new keys by itself, that applies here too.
+
+### Editing a host's herdr config (after `e`)
+
+`e` on a host in the list opens a terminal with a copy of that host's `config.toml` in
+`$VISUAL`, `$EDITOR`, `nano` or `vi`. After you close the editor you see the difference and
+are asked. Enter means no.
+
+- The herdr on that host checks the new file first. If it finds anything wrong, nothing is
+  saved, and you can edit again.
+- The old file stays beside the new one as `config.toml.bak-<time>`. Backups are not
+  cleaned up for you.
+- If the file changed on the host while you were editing, it is left alone.
+- Unless it was saved, your copy is kept, and the terminal says where.
+- A herdr that is running there reads the new file after `herdr server reload-config`. That
+  is not done for you, and nothing is restarted.
+- A config managed by NixOS or Home Manager can be looked at, not edited. Change it in that
+  machine's configuration.
+
+The host needs `flock`, `sha256sum`, `base64` and `iconv` besides `bash`, `jq` and `herdr`.
+Permissions are kept; access lists and extra attributes are not. If another program on the
+host saves the file at the same moment as you, one of the two changes is lost.
 
 ### Settings (after `,`)
 
