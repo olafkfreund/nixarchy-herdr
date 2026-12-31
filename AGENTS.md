@@ -168,7 +168,9 @@ for f in tests/*.sh; do [ "$f" = tests/herdr-sessions.sh ] || bash "$f" || break
 ```
 
 The last line needs Quickshell and an installed Omarchy shell, so run it before you open a
-pull request that touches QML.
+pull request that touches QML. **Run it with the released Omarchy and with edge:** their
+shells differ, and QML refuses a whole file for one property that is not there. The tests
+take the shell beside the `omarchy-shell` on the `PATH`.
 
 **Pictures.** After a change to how the menu looks, run `docs/capture.sh` and look at what
 it wrote to `assets/` and `preview.png`. It uses invented data and touches no session or host.

@@ -153,7 +153,8 @@ ShellRoot {
       add(function () { answer([["A", "blocked", 2]]) }, function () { return statusIs("A", "blocked") && dot() !== null })
       add(function () { file.setText('{"motion":"off"}') }, function () { return has("off", "normal", "off") && steady() })
       add(function () { file.setText('{}') }, function () { return dot() !== null })
-      add(function () { Style.reduceMotionOverride = true }, function () { return HerdrStore.still && steady() })
+      // Edge computes reduceMotion and has an override for tests; 4.6.3 has a plain property.
+      add(function () { Style["reduceMotionOverride" in Style ? "reduceMotionOverride" : "reduceMotion"] = true }, function () { return HerdrStore.still && steady() })
     } else if (kind === "look") {
       add(function () {}, function () {
         return find(page, function (i) { return i.modelData && i.modelData.key === "motion" }) !== null
