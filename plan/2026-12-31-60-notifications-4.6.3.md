@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 60
 tiers:
   1: "standard: how a notification is sent, with a check against both forms of the command"
