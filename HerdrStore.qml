@@ -512,15 +512,14 @@ Singleton {
 
   function alertText(changes) {
     if (changes.length === 0) return null
+    // Titles and spaces are anybody's text: no markup, and no address for the
+    // desktop to make a link of.
     var name = function (s) {
       var words = Array.from(String(s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " "))
-      return words.length > 80 ? words.slice(0, 79).join("") + "\u2026" : words.join("")
+      return (words.length > 80 ? words.slice(0, 79).join("") + "\u2026" : words.join(""))
+        .replace(/</g, "\u2039").replace(/>/g, "\u203a").replace(/&/g, "").replace(/:\/\//g, ":\u2215\u2215")
     }
-    // A title is anybody's text: no markup, and no address for the desktop to link.
-    var agent = function (c) {
-      return name(cleanTitle(c.title) || "an agent").replace(/</g, "\u2039").replace(/>/g, "\u203a")
-        .replace(/&/g, "").replace(/:\/\//g, ":\u2215\u2215")
-    }
+    var agent = function (c) { return name(cleanTitle(c.title) || "an agent") }
     var asking = changes.filter(function (c) { return c.status === "blocked" })
     var done = changes.length - asking.length
     if (changes.length === 1) {

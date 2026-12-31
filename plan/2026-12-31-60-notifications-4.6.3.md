@@ -71,7 +71,8 @@ Revert the pull request.
 
 ## Deviations
 
-None yet.
+- Step 1: names of sessions are treated like titles. The name of a space in the desktop app is free text, unlike what the design says.
+- O3: the release is made after the merge; before it, `manifest.json` alone proves the version.
 
 ## Evidence
 
@@ -83,3 +84,7 @@ None yet.
 - O3: `jq .version manifest.json` → 2.0.1
 
 ## Review triage
+
+- codex-diff r1: 2 findings
+- codex-diff r1 F1 [blocker] the name of a desktop-app space can add markup or a link => fixed (HerdrStore.qml)
+- codex-diff r1 F2 the release cannot prove O3 before the merge => fixed (plan/2026-12-31-60-notifications-4.6.3.md)

@@ -181,4 +181,7 @@ same(sent[0], ['omarchy-notification-send', '-u', 'normal', '--app-name', 'Herdr
 same(text(['blocked', '--image=/x <b>&amp; https://a.b/c'], ['blocked', '--exec']).body.split('\n'),
   ['• --image=/x ‹b›amp; https:∕∕a.b/c in s', '• --exec in s']);
 assert.ok(!/[<>&]|:\/\//.test(text(['blocked', '<a href="http://x">&']).summary));
+// So is the name of a space in the desktop app.
+same(text(['blocked', 'A', '<b>https://a.b</b>']).body, 'In ‹b›https:∕∕a.b‹/b›');
+same(text(['blocked', 'A', '<b>&http://c'], ['done', 'B']).body, '• A in ‹b›http:∕∕c\n• B in s');
 console.log('PASS: a notification is plain text and never an option');
