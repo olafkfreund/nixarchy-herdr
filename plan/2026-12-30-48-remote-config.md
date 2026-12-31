@@ -179,11 +179,16 @@ Revert the PR. Older versions ignore what stays: backups on hosts, `config.lock`
 
 ## Deviations
 
-None yet.
+- Step 2: `remote_script` is split instead of started in a child: `remote_run` returns ssh's status and
+  `remote_script` ends the script on it, as before. A child would have outlived a stopped parent.
+- Step 1: a backup is named after the real file (`<name>.bak-<UTC time>`), which is not `config.toml` when a link leads elsewhere.
 
 ## Evidence
 
-None yet.
+- 1: `bash tests/herdr-sessions.sh` in parts → 744 ok, 0 failed; cases 117 to 119 are new
+- 1 red: `bash tests/herdr-sessions.sh` on copies without the lock, the second look, the identity in the state, the candidate's last check, the deadline and the exit status → a case fails in each
+- 2: `bash tests/herdr-sessions.sh` → cut off at five points, a lost answer, a late writer, 256 KB; the cases of `list` and `health` unchanged
+- 2 red: `bash tests/herdr-sessions.sh` on a copy that does not send the file, and on one that does not compare what arrived → a case fails in each
 
 ## Review triage
 
