@@ -2572,4 +2572,104 @@ reset
 }
 case_119
 
+# Case 120: the edit in a terminal (#48). `script` gives it one; what is typed comes in on stdin.
+# shellcheck disable=SC2016,SC2329,SC2030,SC2031 # as in case 117
+case_120() {
+local shown asked copies="$HOME/.cache/omarchy-herdr/config"
+printf '#!/bin/bash\nprintf "editor %%s\\n" "$*" >> "$FAKE_LOG"\neval "${FAKE_EDIT-}"\n' > "$tmp/bin/fake-editor"; chmod +x "$tmp/bin/fake-editor"
+export EDITOR='fake-editor --flag'; unset VISUAL
+# type_in <keys...>: runs the edit with these lines typed, then Ctrl-D for every question left.
+# The input stays open a while after them: `script` waits two seconds when it ends.
+type_in() { shown=$(in_terminal < <(for line in "$@"; do printf '%s\n' "$line"; done; printf '\4\4\4\4'; exec sleep 9) | tr -d '\r'); }
+in_terminal() { timeout 30 script -qec "$script --host h1 config-edit" /dev/null; }
+saves() { grep -c 'config-receive' "$FAKE_LOG" || true; }
+says() { check "120 $1" grep -qF -- "$2" <<<"$shown" || printf '  got: %s\n' "$shown"; }
+fresh() { new_host; rm -rf -- "$copies"; export FAKE_EDIT='printf "# new MARKER\n" > "$2"'; }
+
+fresh; type_in y ''
+says "the difference: old" '-# old MARKER'; says "the difference: new" '+# new MARKER'
+says "the question" 'Save this on h1? [y/N]'; says "the backup" "The old file is $(backups)"; says "the next step" 'herdr server reload-config'
+check "120 saved" cmp "$tmp/new.toml" "$conf"
+check "120 one save" test "$(saves)" = 1
+check "120 the editor, with its argument and the private copy" grep -q "^editor --flag $copies/h1\.[A-Za-z0-9]*/config.toml$" "$FAKE_LOG"
+check "120 the copy is gone after a save" test -z "$(find "$copies" -type f)"
+check "120 no content in an argument" test -z "$(grep -F MARKER "$FAKE_LOG")"
+for asked in '' n x; do
+  fresh; type_in "$asked" ''
+  check "120 answer [$asked]: not saved" test "$(saves) $(cat "$conf")" = '0 # old MARKER'
+  check "120 answer [$asked]: the copy is kept" cmp "$tmp/new.toml" "$(find "$copies" -name config.toml)"
+  check "120 the copy is named last [$asked]" grep -qF "Your copy: $(find "$copies" -name config.toml)" <<<"$shown"
+  check "120 and only for the user [$asked]" test -z "$(find "$copies" -perm /077)"
+done
+fresh; type_in; check "120 the input ends at the question" test "$(saves) $(find "$copies" -name config.toml | wc -l)" = '0 1'
+fresh; export FAKE_EDIT=:; type_in '' q ''
+says "nothing changed" 'Nothing has changed yet.'
+check "120 nothing changed: no question, no save, no copy" test "$(saves) $(grep -c 'Save this' <<<"$shown") $(find "$copies" -type f | wc -l)" = '0 0 0'
+fresh; export FAKE_EDIT=:; type_in; check "120 the input ends while nothing changed" test "$(saves)" = 0
+# An editor that returns at once and saves later.
+fresh; export FAKE_EDIT='(sleep 1; printf "# new MARKER\n" > "$2") >/dev/null 2>&1 &'
+shown=$(in_terminal < <(sleep 2; printf '\n'; sleep 0.5; printf 'y\n\n'; exec sleep 9))
+check "120 an editor with its own window" cmp "$tmp/new.toml" "$conf"
+# And one that saves again while the question is open.
+fresh; export FAKE_EDIT='printf "# new MARKER\n" > "$2"; (sleep 1.5; printf "# LATER\n" > "$2") >/dev/null 2>&1 &'
+shown=$(in_terminal < <(sleep 4; printf 'y\n\n'; exec sleep 9) | tr -d '\r')
+check "120 what was shown is what is saved" cmp "$tmp/new.toml" "$conf"
+says "the later edit is not saved" 'Your copy has changed since'
+check "120 the later edit is kept" grep -qx '# LATER' "$(find "$copies" -name config.toml)"
+
+fresh; export FAKE_CHECK='config: issues found\nunknown config key x\n' FAKE_CHECK_RC=1; type_in y n ''
+says "refused: the reason" 'unknown config key x'
+check "120 refused: the editor opened once, the copy is kept" test "$(grep -c '^editor' "$FAKE_LOG") $(find "$copies" -name config.toml | wc -l)" = '1 1'
+fresh; export FAKE_CHECK='config: issues found\n' FAKE_CHECK_RC=1; type_in y '' n
+check "120 refused: edit again" test "$(grep -c '^editor' "$FAKE_LOG") $(saves)" = '2 1'
+fresh; export FAKE_CHECK='config: issues found\n' FAKE_CHECK_RC=1; type_in y
+check "120 refused: the input ends" test "$(grep -c '^editor' "$FAKE_LOG")" = 1
+fresh; export FAKE_EDIT='printf "a\e[2Jb\n" > "$2"'; type_in n ''
+check "120 control characters are not shown or sent" test "$(saves) $(grep -c $'\e\\[2J' <<<"$shown")" = '0 0'
+fresh; export FAKE_EDIT='printf "a\r\xe2\x80\xaeb\n" > "$2"'
+shown=$(in_terminal < <(printf 'n\n\n'; exec sleep 9))
+says "what could hide a change is made visible" '+a^M<text direction>b'
+fresh; export FAKE_EDIT="printf '# new MARKER\n' > \"\$2\"; printf '# mine\n' > '$conf'"; type_in y ''
+says "changed on the host" 'the file changed on the host while you were editing'
+check "120 changed on the host: that stays, and so does the copy" test "$(cat "$conf") $(find "$copies" -name config.toml | wc -l)" = '# mine 1'
+fresh; export FAKE_SSH_LOSE=1; type_in y ''
+says "no answer" 'the new file is in place'; check "120 no answer: the copy is kept" test "$(find "$copies" -name config.toml | wc -l)" = 1
+
+# The terminal is closed at the question.
+fresh; script -qefc "$script --host h1 config-edit" "$tmp/closed" < <(exec sleep 20) >/dev/null 2>&1 &
+bg+=("$!"); local term
+for ((i = 0; i < 100; i++)); do grep -qF 'Save this' "$tmp/closed" 2>/dev/null && break; sleep 0.1; done
+term=$("$FAKE_REAL_PGREP" -f "script -qefc $script --host h1" | head -1); kill -HUP "$term"; sleep 1
+check "120 closed at the question: the script is gone" test -z "$("$FAKE_REAL_PGREP" -f "^/bin/bash $script --host h1 config-edit")"
+check "120 closed at the question: nothing saved, the copy kept" test "$(saves) $(find "$copies" -name config.toml | wc -l)" = '0 1'
+rm -f -- "$tmp/closed"
+
+# Managed: shown, and nothing else.
+printf '#!/bin/bash\nprintf "pager %%s|%%s|%%s\\n" "${LESS-}" "${LESSOPEN-}" "$LESSSECURE" >> "$FAKE_LOG"; cat -- "${@: -1}"\n' > "$tmp/bin/less"; chmod +x "$tmp/bin/less"
+fresh; mkdir -p "$tmp/store3"; cp "$conf" "$tmp/store3/c.toml"; ln -sf "$tmp/store3/c.toml" "$conf"
+export HERDR_TEST_STORE="$tmp/store3" LESS=-R LESSOPEN='|evil %s'; type_in '' ''; unset HERDR_TEST_STORE LESS LESSOPEN
+says "managed: the reason" 'managed by NixOS or Home Manager'; says "managed: the origin" "The file is $tmp/store3/c.toml"; says "managed: the content" '# old MARKER'
+check "120 managed: a tame pager" grep -qx 'pager ||1' "$FAKE_LOG"
+check "120 managed: no editor and no save" test "$(grep -c '^editor' "$FAKE_LOG") $(saves)" = '0 0'
+rm -f -- "$tmp/bin/less"
+reset; export FAKE_SSH_RC=255 FAKE_SSH_ERR='Permission denied (publickey).'; type_in ''
+says "a host that refuses" 'h1: ssh login refused'
+"$script" demo on >/dev/null; reset; type_in ''; says "demo" 'This is the demo'; check "120 demo: nothing asked" test ! -s "$FAKE_LOG"
+out=$("$script" --host h1 config-open); check "120 demo: no terminal" error_is "the demo is on"
+"$script" demo off >/dev/null
+
+# Opening the terminal.
+reset; out=$(FAKE_TERM_SLEEP=2 "$script" --host h1 config-open)
+check "120 a terminal opens" jq -e '. == {ok: true}' <<<"$out"
+check "120 one terminal" test "$(grep -c '^foot-launched' "$FAKE_LOG")" = 1
+out=$(FAKE_FOOT_RC=1 "$script" --host h1 config-open); check "120 a terminal that ends at once" error_is "the terminal exited at once"
+out=$("$script" config-open); check "120 no host" error_is "config-open needs --host"
+out=$("$script" --host h1 config-edit </dev/null); check "120 not in a terminal" error_is "config-edit needs a terminal"
+# Its window is no session's, also for a host with herdr's own name.
+reset; fake_client herdr-sessions --host herdr config-edit; fake_windows "${bg[-1]}" 1
+out=$("$script" list); check "120 the window is not taken for a session" jq -e 'all(.sessions[]; .windowAddress == "")' <<<"$out"
+stop_bg; reset
+}
+case_120
+
 exit "$failed"

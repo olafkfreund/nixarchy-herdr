@@ -966,6 +966,12 @@ show_session() {
   [[ -z $HOST ]] || herdr_cmd+=(--remote "$HOST")
   [[ $name == default ]] || herdr_cmd+=(--session "$name")
 
+  start_terminal "$dir" "${herdr_cmd[@]}"
+}
+
+# start_terminal <dir> <command...>: status 1 without a terminal, 2 if it ended at once.
+start_terminal() {
+  local dir=$1; shift
   # The desktop's own terminal through xdg-terminal-exec, which passes the app
   # id on through the terminal's X-TerminalArgAppId (kitty: --class); window
   # rules key off it. Foot by name is the fallback for a machine without it.
@@ -977,9 +983,9 @@ show_session() {
   fi
 
   if command -v xdg-terminal-exec >/dev/null 2>&1; then
-    launch+=(xdg-terminal-exec "--app-id=$APP_ID" "--dir=$dir" -- "${herdr_cmd[@]}")
+    launch+=(xdg-terminal-exec "--app-id=$APP_ID" "--dir=$dir" -- "$@")
   elif command -v foot >/dev/null 2>&1; then
-    launch+=(foot "--app-id=$APP_ID" "--working-directory=$dir" -e "${herdr_cmd[@]}")
+    launch+=(foot "--app-id=$APP_ID" "--working-directory=$dir" -e "$@")
   else
     return 1
   fi
@@ -1001,7 +1007,11 @@ cmd_open() {
   valid_session_name "$name" || die "not a session name"
   local rc=0
   show_session "$name" || rc=$?
-  case $rc in
+  terminal_answer "$rc"
+}
+
+terminal_answer() {
+  case $1 in
     1) die "no terminal available" ;;
     2) die "the terminal exited at once" ;;
     3) die "could not focus the window" ;;
@@ -1648,6 +1658,123 @@ cmd_config_receive() {
   jq -nc --arg backup "$backup" '{ok: true, saved: true, $backup}'
 }
 
+# config-open: the edit in a terminal of its own.
+cmd_config_open() {
+  local rc=0
+  [[ -n $HOST ]] || die "config-open needs --host"
+  start_terminal "$HOME" "$SCRIPT" --host "$HOST" config-edit || rc=$?
+  terminal_answer "$rc"
+}
+
+# visible: carriage returns and marks that turn the direction of text, which
+# could hide a part of a line, as something to see.
+visible() {
+  LC_ALL=C sed -e $'s/\r/^M/g' -e $'s/\xe2\x80[\x8e\x8f\xaa-\xae]/<text direction>/g' \
+    -e $'s/\xe2\x81[\xa6-\xa9]/<text direction>/g' -e $'s/\xd8\x9c/<text direction>/g'
+}
+
+# ask <question>: the answer in $REPLY. The end of the input is no answer: status 1.
+ask() {
+  printf '%s ' "$1"
+  read -r || { REPLY=""; printf '\n'; return 1; }
+}
+
+# The whole edit, for a person in a terminal: it prints text and no JSON.
+cmd_config_edit() {
+  local dir=""
+  [[ -n $HOST ]] || die "config-edit needs --host"
+  [[ -t 0 && -t 1 ]] || die "config-edit needs a terminal"
+  config_edit
+  if [[ -n $dir && -e $dir/config.toml ]]; then printf '\nYour copy: %s\n' "$dir/config.toml"; fi
+  ask $'\nEnter closes this.' || true
+}
+
+config_edit() {
+  local answer state real managed old new problem editor rc
+  if demo_on; then printf 'This is the demo: nothing to edit.\n'; return; fi
+  config_tools diff
+  run_dir_init || die "could not make a temporary directory"
+  old="$RUN_DIR/old.toml" new="$RUN_DIR/new.toml"
+  printf 'Reading the herdr config of %s ...\n' "$HOST"
+  answer=$("$SCRIPT" --host "$HOST" config-read)
+  if ! jq -e .ok <<< "$answer" >/dev/null 2>&1; then
+    jq -r .error <<< "$answer"
+    return
+  fi
+  state=$(jq -r .state <<< "$answer") real=$(jq -r .real <<< "$answer") managed=$(jq -r .managed <<< "$answer")
+  jq -r .content <<< "$answer" | base64 -d > "$old"
+
+  # A signal the keyboard sends is the editor's or the pager's while one is open.
+  if [[ -n $managed ]]; then
+    if [[ $managed == nix ]]; then
+      printf 'This config is managed by NixOS or Home Manager. Change it in the configuration of %s.\n' "$HOST"
+    else printf 'This config is read-only for you on %s.\n' "$HOST"; fi
+    printf 'The file is %s\n' "$real"
+    ask 'Enter shows it, q stops.' && [[ $REPLY != q ]] || return 0
+    trap : INT
+    env -u LESS -u LESSOPEN -u LESSCLOSE LESSSECURE=1 less -- "$old" || cat -- "$old"
+    trap 'exit 143' INT
+    return
+  fi
+
+  if ! private_dir "$HOSTS_LOCK_DIR" || ! private_dir "$HOSTS_LOCK_DIR/config" ||
+      ! dir=$(mktemp -d "$HOSTS_LOCK_DIR/config/$HOST.XXXXXX") || ! cp -- "$old" "$dir/config.toml"; then
+    printf 'Could not make a private copy to edit.\n'
+    return
+  fi
+  editor=${VISUAL:-${EDITOR:-}}
+  if [[ -z $editor ]]; then editor='vi'; ! command -v nano >/dev/null 2>&1 || editor='nano'; fi
+
+  while :; do
+    printf 'Editing a copy: %s\n' "$dir/config.toml"
+    rc=0
+    trap : INT
+    # Through sh, as git does it: the variable may hold arguments.
+    sh -c "$editor \"\$@\"" "$editor" "$dir/config.toml" || rc=$?
+    trap 'exit 143' INT
+    (( rc == 0 )) || printf 'The editor ended with status %s.\n' "$rc"
+    # An editor with a window of its own returns at once.
+    while cmp -s -- "$old" "$dir/config.toml"; do
+      if ! ask 'Nothing has changed yet. Enter looks again, q stops.' || [[ $REPLY == q ]]; then
+        # Still nothing, or it was saved while the question was open.
+        if cmp -s -- "$old" "$dir/config.toml"; then rm -rf -- "$dir"; fi
+        return
+      fi
+    done
+    # From here on only this copy counts: what is shown is what is sent.
+    cp -- "$dir/config.toml" "$new" 2>/dev/null || { printf 'Could not read your copy.\n'; return; }
+    # config_text ends this subshell with its reason.
+    problem=$(config_text "$new")
+    if [[ -n $problem ]]; then
+      jq -r .error <<< "$problem"
+    else
+      printf '\n'
+      diff -u --label "$HOST now" --label "$HOST new" -- "$old" "$new" | visible || true
+      printf '\n'
+      if ! ask "Save this on $HOST? [y/N]" || [[ ! ${REPLY,,} =~ ^(y|yes)$ ]]; then
+        printf 'Nothing was saved.\n'
+        return
+      fi
+      answer=$("$SCRIPT" --host "$HOST" config-write "$state" "$new")
+      if jq -e '.ok == true and .saved == true' <<< "$answer" >/dev/null 2>&1; then
+        printf 'Saved.'
+        jq -r 'if .backup == "" then "" else " The old file is \(.backup)" end' <<< "$answer"
+        printf 'A running herdr reads it after this command on %s:\n  herdr server reload-config\n' "$HOST"
+        if cmp -s -- "$new" "$dir/config.toml"; then rm -rf -- "$dir"
+        else printf 'Your copy has changed since; that part is not saved.\n'; fi
+        return
+      fi
+      jq -r .error <<< "$answer"
+      jq -e .refused <<< "$answer" >/dev/null 2>&1 || return 0
+      jq -r .reasons <<< "$answer"
+    fi
+    if ! ask 'Edit again? [Y/n]' || [[ ${REPLY,,} =~ ^(n|no)$ ]]; then
+      printf 'Nothing was saved.\n'
+      return
+    fi
+  done
+}
+
 config_writable() {
   case $CONFIG_MANAGED in
     nix) die "the config is managed by NixOS or Home Manager" ;;
@@ -2260,7 +2387,8 @@ case "${1:-list}" in
     else cmd_hosts_suggest; fi ;;
   health)
     if demo_on; then demo_host health; else cmd_health; fi ;;
-  config-read|config-write|config-receive)
+  config-edit) cmd_config_edit ;;
+  config-read|config-write|config-receive|config-open)
     action=${1#config-}; shift
     ! demo_on || die "the demo is on"
     "cmd_config_$action" "$@" ;;

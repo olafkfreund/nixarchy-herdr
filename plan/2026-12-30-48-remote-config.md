@@ -189,6 +189,8 @@ Revert the PR. Older versions ignore what stays: backups on hosts, `config.lock`
 - 1 red: `bash tests/herdr-sessions.sh` on copies without the lock, the second look, the identity in the state, the candidate's last check, the deadline and the exit status → a case fails in each
 - 2: `bash tests/herdr-sessions.sh` → cut off at five points, a lost answer, a late writer, 256 KB; the cases of `list` and `health` unchanged
 - 2 red: `bash tests/herdr-sessions.sh` on a copy that does not send the file, and on one that does not compare what arrived → a case fails in each
+- 3: `bash tests/herdr-sessions.sh`, case 120, in a pseudo-terminal → 57 ok, 0 failed
+- 3 red: `bash tests/herdr-sessions.sh` on copies that send the live file, take Enter as yes, drop a newer copy, show raw text or edit a managed file → a case fails in each
 
 ## Review triage
 
