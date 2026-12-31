@@ -504,31 +504,33 @@ Singleton {
     var text = alertText(changes.filter(function (c) {
       return c.status === "blocked" || (c.status === "done" && settings.notify === "all")
     }))
-    // --body-text: the plain body would be read as markup.
+    // Not --body-text: Omarchy 4.6.3 does not have it (#60). alertText makes
+    // the body safe to be read as markup, and never an option.
     if (text) Quickshell.execDetached(["omarchy-notification-send", "-u", "normal", "--app-name", "Herdr",
-                                       text.summary, "--body-text", text.body])
+                                       text.summary, text.body])
   }
 
   function alertText(changes) {
     if (changes.length === 0) return null
+    // Titles and spaces are anybody's text: no markup, and no address for the
+    // desktop to make a link of.
     var name = function (s) {
       var words = Array.from(String(s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " "))
-      return words.length > 80 ? words.slice(0, 79).join("") + "\u2026" : words.join("")
+      return (words.length > 80 ? words.slice(0, 79).join("") + "\u2026" : words.join(""))
+        .replace(/</g, "\u2039").replace(/>/g, "\u203a").replace(/&/g, "").replace(/:\/\//g, ":\u2215\u2215")
     }
     var agent = function (c) { return name(cleanTitle(c.title) || "an agent") }
     var asking = changes.filter(function (c) { return c.status === "blocked" })
     var done = changes.length - asking.length
     if (changes.length === 1) {
-      // The summary has no plain mode of its own.
-      var safe = agent(changes[0]).replace(/</g, "\u2039").replace(/>/g, "\u203a").replace(/&/g, "")
-      return { summary: "Herdr: " + safe + (done ? " is done" : " needs you"),
+      return { summary: "Herdr: " + agent(changes[0]) + (done ? " is done" : " needs you"),
                body: "In " + name(sessionLabel(changes[0].session)) }
     }
     var parts = []
     if (asking.length > 0) parts.push(asking.length + (asking.length === 1 ? " agent needs you" : " agents need you"))
     if (done > 0) parts.push(done + (asking.length > 0 ? "" : " agents") + (done === 1 ? " is done" : " are done"))
     var lines = asking.concat(changes.filter(function (c) { return c.status !== "blocked" })).slice(0, 3)
-      .map(function (c) { return agent(c) + " in " + name(sessionLabel(c.session)) })
+      .map(function (c) { return "\u2022 " + agent(c) + " in " + name(sessionLabel(c.session)) })
     if (changes.length > 3) lines.push("and " + (changes.length - 3) + " more")
     return { summary: "Herdr: " + parts.join(", "), body: lines.join("\n") }
   }

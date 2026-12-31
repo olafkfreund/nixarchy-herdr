@@ -34,6 +34,7 @@ session. So they pile up unseen, on more than one machine.
 
 ## What's new
 
+- **2.0.1** Notifications also appear on Omarchy 4.6.3; before, only on its edge version.
 - **2.0** `e` on a host opens its herdr config in your own editor, on this machine. You see
   what would change and are asked. The herdr on that host checks the file before it is put
   in place, and the old one is kept.

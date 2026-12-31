@@ -134,7 +134,7 @@ ShellRoot {
       add(function () { answer([["A", "blocked", 1], ["B", "working", 1]]) }, function () { return statusIs("A", "blocked") && sent().length === 0 }, 300)
       add(function () { answer([["A", "blocked", 1], ["B", "blocked", 2]]) }, function () { return sent().length === 1 }, 300)
       add(function () {}, function () {
-        return JSON.stringify(sent()[0]) === JSON.stringify(["-u", "normal", "--app-name", "Herdr", "Herdr: B needs you", "--body-text", "In Workspace 3"])
+        return JSON.stringify(sent()[0]) === JSON.stringify(["-u", "normal", "--app-name", "Herdr", "Herdr: B needs you", "In Workspace 3"])
       })
       add(function () { listFile.setText('{"ok":false,"error":"no"}'); HerdrStore.refresh() }, function () { return !HerdrStore.reachable })
       add(function () { answer([["A", "blocked", 1], ["B", "blocked", 2]]) }, function () { return HerdrStore.reachable && sent().length === 1 }, 300)

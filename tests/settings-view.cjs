@@ -166,15 +166,22 @@ assert.equal(c.alertText([]), null);
 same(text(['blocked', '⠋ Migration', '3']), { summary: 'Herdr: Migration needs you', body: 'In Workspace 3' });
 same(text(['done', '', 'default']), { summary: 'Herdr: an agent is done', body: 'In Shared session' });
 same(text(['done', 'A'], ['blocked', 'B'], ['done', 'C']),
-  { summary: 'Herdr: 1 agent needs you, 2 are done', body: 'B in s\nA in s\nC in s' });
-same(text(['done', 'A'], ['done', 'B']), { summary: 'Herdr: 2 agents are done', body: 'A in s\nB in s' });
+  { summary: 'Herdr: 1 agent needs you, 2 are done', body: '• B in s\n• A in s\n• C in s' });
+same(text(['done', 'A'], ['done', 'B']), { summary: 'Herdr: 2 agents are done', body: '• A in s\n• B in s' });
 same(text(...['A', 'B', 'C', 'D', 'E'].map((t) => ['blocked', t])),
-  { summary: 'Herdr: 5 agents need you', body: 'A in s\nB in s\nC in s\nand 2 more' });
+  { summary: 'Herdr: 5 agents need you', body: '• A in s\n• B in s\n• C in s\nand 2 more' });
 assert.equal(text(['blocked', '<b>x</b> &lt;i&gt;']).summary, 'Herdr: ‹b›x‹/b› lt;igt; needs you');
 assert.equal(text(['blocked', 'a\nb\u001b[31m\u0085c']).summary, 'Herdr: a b [31m c needs you');
 assert.equal(Array.from(text(['blocked', '😀'.repeat(200)]).summary).length, 'Herdr:  needs you'.length + 80);
 start();
 list(ses('-A x', [agent('p', 'idle', 1)]));
 list(ses('-A x', [agent('p', 'blocked', 2, '-A x')]));
-same(sent[0], ['omarchy-notification-send', '-u', 'normal', '--app-name', 'Herdr', 'Herdr: -A x needs you', '--body-text', 'In -A x']);
+same(sent[0], ['omarchy-notification-send', '-u', 'normal', '--app-name', 'Herdr', 'Herdr: -A x needs you', 'In -A x']);
+// The body is read as markup, and as an option if it looks like one: a title may be neither, nor a link.
+same(text(['blocked', '--image=/x <b>&amp; https://a.b/c'], ['blocked', '--exec']).body.split('\n'),
+  ['• --image=/x ‹b›amp; https:∕∕a.b/c in s', '• --exec in s']);
+assert.ok(!/[<>&]|:\/\//.test(text(['blocked', '<a href="http://x">&']).summary));
+// So is the name of a space in the desktop app.
+same(text(['blocked', 'A', '<b>https://a.b</b>']).body, 'In ‹b›https:∕∕a.b‹/b›');
+same(text(['blocked', 'A', '<b>&http://c'], ['done', 'B']).body, '• A in ‹b›http:∕∕c\n• B in s');
 console.log('PASS: a notification is plain text and never an option');
