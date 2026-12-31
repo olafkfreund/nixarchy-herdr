@@ -81,8 +81,15 @@ ShellRoot {
     } else if (phase === 9) {
       if (!b.textReading && !b.textReadAgain) {
         console.log("PASS: size file: a change queued during a read is read")
-        Qt.exit(0)
+        b.textReset()
+        next()
       } else if (waited() > 1500) fail("the queued read never ended")
+    } else if (phase === 10) {
+      // The model that saved five times still hears what the other one saves.
+      if (a.textScale === 1.0) {
+        console.log("PASS: size file: a model that saved still follows the other")
+        Qt.exit(0)
+      } else if (waited() > 3000) fail("a model that saved is deaf to the other")
     }
   }
 

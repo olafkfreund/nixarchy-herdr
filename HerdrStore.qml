@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import qs.Commons
 
 // Collection shared by every HerdrModel (each bar and the menu): the herdr
 // list, the remote hosts, the herdr-core subscription and the app list, with
@@ -138,6 +139,7 @@ Singleton {
     appSubProc.launched = false
     appSubProc.running = false
     appSubLive = false
+    alertKept = { list: null, app: null }
     for (var i = 0; i < hostPolls.count; i++) {
       var poll = hostPolls.objectAt(i)
       if (poll) { poll.restartPending = false; poll.open = false; poll.running = false }
@@ -272,6 +274,7 @@ Singleton {
     // An edit to the app's own files is not an hc event, so an open surface
     // asks the app list on the poll too; it never queues behind a running one.
     if (anyOpen && !appListProc.running && !appListProc.open) appRunList()
+    if (settingsMissing) settingsReload()
     // Other machines are asked only while the menu is open. The settle timer
     // after an action lands here too, and would otherwise start an ssh per
     // host behind a closed menu.
@@ -444,6 +447,114 @@ Singleton {
     root.attentionPrimed = true
   }
 
+  // ---- notifications ----
+
+  // The last status and seq of every local agent, per source, and whether its
+  // session was listed in full. null until a source's first good answer.
+  property var alertKept: ({ list: null, app: null })
+
+  // The agents that just started to want you. Both the status and the seq have
+  // to move: herdr-app opening changes the status shown and nothing else. An
+  // agent never seen counts only when its session was listed in full before.
+  // `cut`: the answer left sessions out.
+  function alertChanges(source, sessionList, cut) {
+    var before = alertKept[source], agents = {}, full = {}, out = []
+    // An unseen app terminal can come from the hidden rows of any space.
+    var allFull = before !== null && Object.keys(before.full).every(function (k) { return before.full[k] })
+    for (var i = 0; i < sessionList.length; i++) {
+      var session = sessionList[i]
+      if (session.host) continue
+      var where = sessionKey(session)
+      full[where] = session.readable !== false && !(session.hiddenAgents > 0)
+      var list = session.agentList || []
+      for (var j = 0; j < list.length; j++) {
+        var status = list[j].status, seq = list[j].seq
+        // An app terminal keeps its address when it moves to another space.
+        var id = source === "app" ? String(list[j].pane) : agentKey(session, list[j].pane)
+        agents[id] = { status: status, seq: seq, where: where }
+        if (before === null) continue
+        var was = before.agents[id]
+        if (was ? was.status !== status && was.seq !== seq : before.full[where] === true && (source !== "app" || allFull))
+          out.push({ status: status, title: list[j].title, session: session })
+      }
+    }
+    for (var old in before ? before.agents : {}) {
+      var place = before.agents[old].where
+      if (agents[old] || full[place] === true || (full[place] === undefined && !cut)) continue
+      agents[old] = before.agents[old]
+      full[place] = false
+    }
+    var kept = { list: alertKept.list, app: alertKept.app }
+    kept[source] = { agents: agents, full: full }
+    alertKept = kept
+    return out
+  }
+
+  // One answer, at most one notification. Kept up to date while they are off
+  // too, so turning them on is quiet about what already waits.
+  function alertFor(source, data) {
+    if (data.demo === true) {
+      alertKept = { list: null, app: null }
+      return
+    }
+    var changes = alertChanges(source, data.sessions || [], data.hidden > 0)
+    // Without a bar widget herdr is not asked while the menu is closed, and
+    // half the alerts are worse than none.
+    if (!anyLocalAttached || settings.notify === "off") return
+    var text = alertText(changes.filter(function (c) {
+      return c.status === "blocked" || (c.status === "done" && settings.notify === "all")
+    }))
+    // --body-text: the plain body would be read as markup.
+    if (text) Quickshell.execDetached(["omarchy-notification-send", "-u", "normal", "--app-name", "Herdr",
+                                       text.summary, "--body-text", text.body])
+  }
+
+  function alertText(changes) {
+    if (changes.length === 0) return null
+    var name = function (s) {
+      var words = Array.from(String(s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " "))
+      return words.length > 80 ? words.slice(0, 79).join("") + "\u2026" : words.join("")
+    }
+    var agent = function (c) { return name(cleanTitle(c.title) || "an agent") }
+    var asking = changes.filter(function (c) { return c.status === "blocked" })
+    var done = changes.length - asking.length
+    if (changes.length === 1) {
+      // The summary has no plain mode of its own.
+      var safe = agent(changes[0]).replace(/</g, "\u2039").replace(/>/g, "\u203a").replace(/&/g, "")
+      return { summary: "Herdr: " + safe + (done ? " is done" : " needs you"),
+               body: "In " + name(sessionLabel(changes[0].session)) }
+    }
+    var parts = []
+    if (asking.length > 0) parts.push(asking.length + (asking.length === 1 ? " agent needs you" : " agents need you"))
+    if (done > 0) parts.push(done + (asking.length > 0 ? "" : " agents") + (done === 1 ? " is done" : " are done"))
+    var lines = asking.concat(changes.filter(function (c) { return c.status !== "blocked" })).slice(0, 3)
+      .map(function (c) { return agent(c) + " in " + name(sessionLabel(c.session)) })
+    if (changes.length > 3) lines.push("and " + (changes.length - 3) + " more")
+    return { summary: "Herdr: " + parts.join(", "), body: lines.join("\n") }
+  }
+
+  // "default" is herdr's own name for the shared session, and it reads as a
+  // setting rather than a place. A numbered one is a Hyprland workspace,
+  // which is worth saying out loud.
+  function sessionLabel(session) {
+    if (!session) return ""
+    var label
+    if (session.isDefault) label = "Shared session"
+    else if (/^[0-9]+$/.test(session.name)) label = "Workspace " + session.name
+    else label = session.name
+    // Which machine it is on, said on the row itself rather than in a header
+    // above a group: the rows are already sorted host by host, and a header
+    // would have to live inside a delegate the bar panel shares.
+    return session.host ? session.host + "  \u00b7  " + label : label
+  }
+
+  function cleanTitle(title) {
+    var s = String(title || "").trim()
+    // Only what herdr's spinners are made of, so a CJK or emoji title stays.
+    var stripped = s.replace(/^[\u2800-\u28FF\u2500-\u257F\u2733\u273B\u25CF\u25D0\u25D3\u25D1\u25D2\u2022 ]+/, "").trim()
+    return stripped !== "" ? stripped : s
+  }
+
   Timer {
     id: blinkTimer
     interval: 60000
@@ -560,6 +671,7 @@ Singleton {
       appListRetries = 0
       appRetry.stop()
       appBackoffCur = 0
+      alertFor("app", data)
       notify()
     } else {
       appStale = true
@@ -588,6 +700,7 @@ Singleton {
       herdrMissing = data.missing === true
       localSessions = data.sessions || []
       hiddenSessions = data.hidden || 0
+      alertFor("list", data)
       notify()
     } catch (e) {
       reachable = false
@@ -599,7 +712,10 @@ Singleton {
   // change by itself. A done-only herd is waiting for you, not for herdr.
   function pollInterval() {
     if (anyOpen) return 3000
-    return demandBlocked > 0 || demandWorking > 0 ? 5000 : 20000
+    var busy = demandBlocked > 0 || demandWorking > 0
+    if (settings.refresh === "slow") return busy ? 15000 : 60000
+    if (settings.refresh === "fast") return busy ? 2000 : 10000
+    return busy ? 5000 : 20000
   }
 
   // A host list that changed drops what was kept for the hosts that left.
@@ -672,6 +788,108 @@ Singleton {
     }
     return { hosts: out, error: bad === 0 ? ""
       : "herdr.json: " + bad + (bad === 1 ? " host name" : " host names") + " not accepted" }
+  }
+
+  // ---- settings ----
+
+  // What each may be, the default first. Not in herdr.json: that one can be
+  // managed by Nix, and a mistake in the hosts must not take these with it.
+  readonly property var settingChoices: ({ notify: ["off", "blocked", "all"],
+    refresh: ["normal", "slow", "fast"], motion: ["system", "off"] })
+  property var settings: ({ notify: "off", refresh: "normal", motion: "system" })
+  // The file as an object, so a save keeps the keys it does not know. null
+  // when it is something else, which is never written over.
+  property var settingsData: ({})
+  property string settingsError: ""
+  property string settingsSaveError: ""
+  // The change on its way to the file; it counts once it is there.
+  property var settingsPending: null
+  property bool settingsMissing: false
+  property bool settingsReading: true
+  property bool settingsReadAgain: false
+
+  // Style.reduceMotion follows the desktop; an older Omarchy has none.
+  readonly property bool still: settings.motion === "off" || Style.reduceMotion === true
+
+  function parseSettings(text) {
+    var data = {}, values = {}, bad = []
+    if (text !== null) {
+      try { data = JSON.parse(text) } catch (e) { data = null }
+      if (typeof data !== "object" || Array.isArray(data)) data = null
+    }
+    for (var key in settingChoices) {
+      var value = data ? data[key] : undefined
+      var known = settingChoices[key].indexOf(value) >= 0
+      if (value !== undefined && !known) bad.push(key)
+      values[key] = known ? value : settingChoices[key][0]
+    }
+    return { data: data, values: values, error: data === null ? "herdr-settings.json is not a JSON object"
+      : bad.length > 0 ? "herdr-settings.json: unknown value for " + bad.join(", ") : "" }
+  }
+
+  // `unreadable`: there is a file, so it must not be written over.
+  function applySettings(text, unreadable) {
+    var parsed = parseSettings(text)
+    if (unreadable) { parsed.data = null; parsed.error = "could not read herdr-settings.json" }
+    settingsData = parsed.data
+    settingsError = parsed.error
+    settings = parsed.values
+  }
+
+  function settingsReload() {
+    // Quickshell drops a read asked for during a save; one follows the save.
+    if (settingsPending !== null) return
+    if (settingsReading) { settingsReadAgain = true; return }
+    settingsReading = true
+    settingsFile.reload()
+  }
+  function settingsLoaded(text, unreadable) {
+    settingsReading = false
+    settingsMissing = text === null
+    applySettings(text, unreadable === true)
+    // Not from here: the FileView ignores a reload() made in its own handler.
+    if (settingsReadAgain) { settingsReadAgain = false; Qt.callLater(settingsReload) }
+  }
+
+  // False when it did not start; settingsSaveError says why.
+  function changeSetting(key, value) {
+    if (settingsPending !== null || !Array.isArray(settingChoices[key]) || settingChoices[key].indexOf(value) < 0) return false
+    settingsSaveError = ""
+    // What is held now may be older than the file.
+    if (settingsReading) {
+      settingsSaveError = "still reading herdr-settings.json; press again"
+      return false
+    }
+    if (settingsData === null) {
+      settingsSaveError = settingsError + "; repair or delete it"
+      return false
+    }
+    // A copy that keeps every key, also "__proto__".
+    var next = JSON.parse(JSON.stringify(settingsData))
+    next[key] = value
+    settingsPending = JSON.stringify(next, null, 2) + "\n"
+    settingsFile.setText(settingsPending)
+    return true
+  }
+  function settingsSaved(ok) {
+    var text = settingsPending
+    settingsPending = null
+    settingsReading = false
+    Qt.callLater(settingsReload)
+    if (!ok) { settingsSaveError = "could not write herdr-settings.json"; return }
+    if (text !== null) applySettings(text)
+  }
+
+  FileView {
+    id: settingsFile
+    path: Quickshell.env("HOME") + "/.config/omarchy/herdr-settings.json"
+    watchChanges: true
+    printErrors: false
+    onLoaded: root.settingsLoaded(text())
+    onLoadFailed: function (error) { root.settingsLoaded(null, error !== FileViewError.FileNotFound) }
+    onFileChanged: root.settingsReload()
+    onSaved: root.settingsSaved(true)
+    onSaveFailed: root.settingsSaved(false)
   }
 
   Instantiator {

@@ -2337,6 +2337,9 @@ check "115 too much" jq -e '.ok == false and (.error | startswith("h1 answered w
 out=$("$script" --host h1 health)
 check "115 demo" jq -e '.ok and .config == "ok"' <<<"$out"
 check "115 demo: nothing asked" test ! -s "$FAKE_LOG"
+# Invented agents must not send notifications (#47).
+check "116 demo list says so" jq -e '.demo == true' <<<"$("$script" list)"
+check "116 demo app-list says so" jq -e '.demo == true' <<<"$("$script" app-list)"
 "$script" demo off >/dev/null
 
 exit "$failed"

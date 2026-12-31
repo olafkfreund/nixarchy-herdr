@@ -28,8 +28,8 @@ for (const f of files) assert.ok(linked.split('\n').includes(f) || qml.includes(
 
 const readme = read('README.md');
 const news = readme.split('## What\'s new')[1].split('\n## ')[0];
-for (const v of ['1.10', '1.9', '1.8', '1.7']) assert.match(news, new RegExp(`^- \\*\\*${v.replace('.', '\\.')}\\*\\*`, 'm'), `What's new: ${v}`);
-assert.equal(JSON.parse(read('manifest.json')).version.split('.').slice(0, 2).join('.'), '1.10', 'What\'s new covers this version');
+for (const v of ['1.11', '1.10', '1.9', '1.8', '1.7']) assert.match(news, new RegExp(`^- \\*\\*${v.replace('.', '\\.')}\\*\\*`, 'm'), `What's new: ${v}`);
+assert.equal(JSON.parse(read('manifest.json')).version.split('.').slice(0, 2).join('.'), '1.11', 'What\'s new covers this version');
 
 // Each key beside the installation it belongs to, in the opening and in the table.
 const intro = readme.split('\n## ')[0];
@@ -38,4 +38,18 @@ for (const [name, part] of [['opening', intro], ['key table', table]]) {
   assert.match(part.replace(/\s+/g, ' '), /`SUPER \+ ALT \+ H`[^.|]{0,20}on nixarchy/, `${name}: nixarchy's key`);
   assert.match(part.replace(/\s+/g, ' '), /`SUPER \+ SHIFT \+ H`[^.|]{0,30}\[install steps\]/, `${name}: the key of the install steps`);
 }
+
+// The settings: every key and value the store knows, and the limits, for people and for agents.
+const choices = eval(read('HerdrStore.qml').match(/settingChoices: (\(\{[^]*?\}\))/)[1]);
+const section = readme.split('### Settings (after `,`)')[1].split('\n### ')[0].replace(/\s+/g, ' ');
+const agents = read('AGENTS.md').split('\n').find((l) => l.startsWith('| Settings |'));
+assert.deepEqual(Object.keys(choices), ['notify', 'refresh', 'motion']);
+for (const [key, values] of Object.entries(choices)) for (const text of [section, agents]) {
+  assert.ok(text.includes(`\`${key}\``), key);
+  for (const v of values) assert.ok(text.includes(`\`${v}\``), `${key}: ${v}`);
+}
+assert.match(section, /this machine only/); assert.match(section, /need the widget in the bar/);
+assert.match(agents, /needs the bar widget, this machine only/);
+assert.match(readme, /^\| `,` \| Settings/m);
+assert.match(read('bin/herdr-menu-keys'), /^, +→ Settings/m);
 console.log('docs ok');

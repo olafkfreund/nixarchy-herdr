@@ -23,9 +23,9 @@ fail() { echo "FAIL: $1" >&2; exit 1; }
 app=$tmp/app
 mkdir -p "$app/bin" "$tmp/bin" "$tmp/new"
 for d in "$omarchy"/shell/*/; do ln -s "$d" "$app/$(basename "$d")"; done
-cp "$here"/{HerdrActions,HerdrModel,HerdrStore,ConfirmOverlay,Card,HostView,Menu}.qml "$here/qmldir" "$here/docs/capture.qml" "$app/"
+cp "$here"/{HerdrActions,HerdrModel,HerdrStore,ConfirmOverlay,Card,HostView,SettingsView,Menu}.qml "$here/qmldir" "$here/docs/capture.qml" "$app/"
 cp "$here/bin/herdr-sessions" "$app/bin/"
-printf '%s 1.0 %s.qml\n' HerdrModel HerdrModel Card Card ConfirmOverlay ConfirmOverlay HostView HostView Menu Menu >> "$app/qmldir"
+printf '%s 1.0 %s.qml\n' HerdrModel HerdrModel Card Card ConfirmOverlay ConfirmOverlay HostView HostView SettingsView SettingsView Menu Menu >> "$app/qmldir"
 replace() {
   [[ $(grep -cE "$1" "$app/Menu.qml") == 1 ]] || fail "Menu.qml no longer has one line like: $1"
   sed -i -E "s|$1|$2|" "$app/Menu.qml"
@@ -69,10 +69,9 @@ shoot() { # <dark|light> <theme>
   [[ -e $home/cache/omarchy-herdr/demo ]] || return 1
   "${private[@]}" KIND="$1" OUT="$tmp/new" QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=2 \
     timeout 60 qs -p "$app/capture.qml" > "$log" 2>&1 || { cat "$log" >&2; return 1; }
-  # Any warning fails, but for the two that a window off screen always gives and
-  # two of the list's own, while its rows load; the sizes below catch a wrong layout.
+  # Any warning fails, but for the two that a window off screen always gives.
   if sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -aE '^ *(WARN|ERROR|FATAL)' | grep -avE \
-      'HYPRLAND_INSTANCE_SIGNATURE is unset|does not support setting window masks|@Card\.qml\[[0-9:]*\]: Binding loop detected for property "(interactive|height)"' >&2
+      'HYPRLAND_INSTANCE_SIGNATURE is unset|does not support setting window masks' >&2
   then return 1; fi
 }
 shoot dark tokyo-night & dark=$!
@@ -109,6 +108,7 @@ menu 1520,1210
 filter 1520,634
 peek 1520,1522
 hosts 1520,634
+settings 1520,442
 menu-light 1520,1210
 hosts-light 1520,634
 SIZES
@@ -120,6 +120,6 @@ scenes=$(ffmpeg -nostdin -v error -i menu.gif -f framemd5 - | awk -F, '!/^#/ && 
 (( scenes >= 6 )) || fail "the animation has only $scenes different pictures"
 
 mkdir -p "$out"
-cp menu.png filter.png peek.png hosts.png menu-light.png hosts-light.png menu.gif "$out/"
+cp menu.png filter.png peek.png hosts.png settings.png menu-light.png hosts-light.png menu.gif "$out/"
 if [[ $out == "$here/assets" ]]; then cp preview.png "$here/preview.png"; else cp preview.png "$out/"; fi
 echo "done: $out (animation: $seconds s, $(stat -c %s menu.gif) bytes, $scenes pictures)"

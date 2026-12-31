@@ -74,6 +74,7 @@ To remove the plugin, follow [Removing it](README.md#removing-it).
 | What | Where | Notes |
 | --- | --- | --- |
 | Other machines | `~/.config/omarchy/herdr.json`: `{ "hosts": ["razer"] }` | `m` in the menu, `hosts-add`, or the file itself. Names from `~/.ssh/config`, not `user@host`. Applies at once. No file means this machine only |
+| Settings | `~/.config/omarchy/herdr-settings.json`: `{ "notify": "off", "refresh": "normal", "motion": "system" }` | Or `,` in the menu. `notify`: `off`, `blocked`, `all`; needs the bar widget, this machine only. `refresh`: `normal`, `slow`, `fast`. `motion`: `system`, `off`. Applies at once |
 | Status colours | `[herdr]` with `done` and `working`, in `~/.config/omarchy/shell.toml` or the theme's `shell.toml` | Optional |
 | Text size | `+`, `-`, `0` in the menu | Kept in `~/.cache/omarchy-herdr/text-scale` |
 | Keybind | `~/.config/hypr/bindings.lua` | See above |
@@ -145,7 +146,7 @@ bin/herdr-sessions list | jq -r '.sessions[] | .name as $s | .agentList[]? | sel
 | `HerdrStore.qml` | The data all surfaces share: polling, hosts, desktop app |
 | `HerdrModel.qml` | One surface's cursor, filter and questions |
 | `HerdrActions.qml` | Runs one action at a time |
-| `HostView.qml` | The menu's page of hosts (`m`) |
+| `HostView.qml`, `SettingsView.qml` | The menu's pages of hosts (`m`) and settings (`,`) |
 | `Card.qml` | The list, used by `Menu.qml` and by `Panel.qml` (bar, dropdown, pin) |
 
 **Workflow.** Work tracked by an issue, or touching more than one file, starts with

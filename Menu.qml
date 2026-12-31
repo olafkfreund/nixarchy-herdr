@@ -89,7 +89,20 @@ Item {
   // The host view in place of the list, or the list: whichever is on screen
   // has the keys when no line and no question is open.
   property bool hostsOpen: false
-  function focusPage() { (root.hostsOpen ? hostView : card).forceActiveFocus() }
+  // The settings page, in the same place. Both open from the list only.
+  property bool settingsOpen: false
+  function focusPage() { (root.settingsOpen ? settingsView : root.hostsOpen ? hostView : card).forceActiveFocus() }
+  function openSettings() {
+    herd.actionError = ""
+    root.settingsOpen = true
+    settingsView.start()
+    Qt.callLater(root.focusPage)
+  }
+  function closeSettings() {
+    if (!root.settingsOpen) return
+    root.settingsOpen = false
+    Qt.callLater(root.focusPage)
+  }
   function openHosts() {
     herd.actionError = ""
     root.hostsOpen = true
@@ -108,6 +121,7 @@ Item {
     // process outlives the surface that asked for it.
     root.cancelInput()
     root.closeHosts()
+    root.closeSettings()
     root.opened = false
   }
 
@@ -125,6 +139,7 @@ Item {
     onNewSessionRequested: root.beginInput("new")
     onPromptRequested: root.beginInput("prompt")
     onHostsRequested: root.openHosts()
+    onSettingsRequested: root.openSettings()
     onActionFinished: function (action, ok) { root.actionDone(action, ok) }
   }
 
@@ -437,7 +452,7 @@ Item {
       // On a narrow screen the card gives way: at most 60% of it, and never
       // past the gaps.
       width: Math.min(root.cardWidth, Math.round(panel.width * 0.6), panel.width - Style.gapsOut * 2)
-      height: Math.min((root.hostsOpen ? hostView.bodyHeight : card.bodyHeight) + padding * 2
+      height: Math.min((root.settingsOpen ? settingsView.bodyHeight : root.hostsOpen ? hostView.bodyHeight : card.bodyHeight) + padding * 2
                        + Border.top(borderSpec) + Border.bottom(borderSpec)
                        + (root.inputOpen ? newRow.height + Style.space(6) : 0),
                        panel.height - Style.gapsOut * 2)
@@ -469,7 +484,7 @@ Item {
           anchors.bottom: newRow.top
           anchors.bottomMargin: root.inputOpen ? Style.space(6) : 0
           panel: herd
-          visible: !root.hostsOpen
+          visible: !root.hostsOpen && !root.settingsOpen
           maxHeight: panel.height - Style.gapsOut * 2 - surface.padding * 2
                      - (root.inputOpen ? newRow.height + Style.space(6) : 0)
         }
@@ -484,6 +499,15 @@ Item {
           onNameRequested: root.beginInput("host")
           onAdded: if (root.inputMode === "host") root.cancelInput()
           onClosed: root.closeHosts()
+        }
+
+        SettingsView {
+          id: settingsView
+          anchors.fill: card
+          visible: root.settingsOpen
+          focus: false
+          panel: herd
+          onClosed: root.closeSettings()
         }
 
         Item {

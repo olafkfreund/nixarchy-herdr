@@ -34,6 +34,9 @@ session. So they pile up unseen, on more than one machine.
 
 ## What's new
 
+- **1.11** `,` opens a settings page. It can turn on desktop notifications for an agent that
+  needs you, or also for one that is done; set how often this machine is asked; and stop
+  the blinking dot. Notifications are off until you turn them on.
 - **1.10** Your hosts have a page: `m` shows each one's herdr version and whether its
   config is valid, and adds or removes hosts. It suggests machines from your ssh config,
   Tailscale, herdr and hc.
@@ -125,6 +128,7 @@ Menu only:
 | `n` | New session on the host under the cursor: `name` or `name /absolute/dir` |
 | `a` | Prompt the agent under the cursor |
 | `m` | Your hosts: see how they are, add and remove them (see below) |
+| `,` | Settings: notifications, refresh and motion (see below) |
 
 Dropdown panel only:
 
@@ -165,6 +169,34 @@ when you test it, or after you add it.
 If it says **ssh login refused** or **host key not accepted**, run `ssh <name>` once in a
 terminal: the menu cannot answer ssh's questions, and it never accepts a new host key on
 its own. If your ssh config accepts new keys by itself, that applies here too.
+
+### Settings (after `,`)
+
+![The settings page: notifications off, refresh normal, motion as on the desktop](assets/settings.png)
+
+| Key | Does |
+| --- | --- |
+| `↓` / `j`, `↑` / `k` | Next or previous setting |
+| `→` / `l`, `Enter`, `Space` | Next value; a click does the same |
+| `←` / `h` | Previous value |
+| `Esc`, `,` | Back to the sessions |
+
+The settings are in `~/.config/omarchy/herdr-settings.json`, and an edit there applies at once:
+
+| Setting | Values, the default first |
+| --- | --- |
+| `notify` | `off`; `blocked`: an agent waits for an answer; `all`: also when one is done |
+| `refresh` | `normal`: this machine is asked every 5 seconds, or 20 when no agent is busy; `slow`: 15 and 60; `fast`: 2 and 10. While the menu or panel is open it is always 3 |
+| `motion` | `system`: the dot of an agent that just changed blinks, unless animations are off on your desktop; `off`: it never does |
+
+**Notifications** are about agents on this machine only, because other machines are asked
+only while the menu is open. They need the widget in the bar. One change gives one
+notification, and what already waits when the shell starts gives none. An agent in a brand
+new session that asks before the first look gives none either. A notification shows the
+agent's title, so think of screen shares. Do Not Disturb holds them back.
+
+herdr can send notifications too (`delivery` under `[ui.toast]` in its config). With both
+on you get two.
 
 ### Filtering (after `/`)
 
@@ -397,7 +429,7 @@ that saved nothing worth naming says **nothing saved**.
 
 The list refreshes every three seconds while the panel is open. Closed, it
 refreshes every five seconds while an agent is working or waiting on you,
-and every twenty seconds otherwise.
+and every twenty seconds otherwise, unless you [set it otherwise](#settings-after-).
 
 ## Pinning it
 

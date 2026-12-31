@@ -183,6 +183,7 @@ PanelKeyCatcher {
     else if (t === "w") panel.requestExplain()
     else if (t === "v") panel.requestPeek()
     else if (t === "m") panel.hostsRequested()
+    else if (t === ",") panel.settingsRequested()
   }
 
   // How far a peek is scrolled back from its newest line. Kept here, because the
@@ -541,7 +542,8 @@ PanelKeyCatcher {
       spacing: Style.space(1)
       boundsBehavior: Flickable.StopAtBounds
       flickableDirection: Flickable.VerticalFlick
-      interactive: contentHeight > height
+      // From `wanted`, not contentHeight: the rows get narrower with it.
+      interactive: wanted > height
       ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
       // Grows with what it holds and stops at whatever the card has left
@@ -579,7 +581,7 @@ PanelKeyCatcher {
           ? Qt.rgba(panel.foreground.r, panel.foreground.g, panel.foreground.b, 0.08)
           : "transparent"
 
-        Behavior on color { ColorAnimation { duration: 80 } }
+        Behavior on color { ColorAnimation { duration: HerdrStore.still ? 0 : 80 } }
 
         MouseArea {
           id: rowMouse
@@ -684,7 +686,6 @@ PanelKeyCatcher {
             Text {
               width: parent.width
               visible: text !== ""
-              height: visible ? implicitHeight : 0
               text: panel.subtitleFor(row.modelData)
               textFormat: Text.PlainText
               elide: Text.ElideRight
@@ -783,7 +784,7 @@ PanelKeyCatcher {
                               agentRow.tint.b, agentRow.tintAlpha)
                     : "transparent"
 
-                  Behavior on color { ColorAnimation { duration: 80 } }
+                  Behavior on color { ColorAnimation { duration: HerdrStore.still ? 0 : 80 } }
                 }
 
                 // The dot of the agent that spoke last pulses. Opacity
@@ -1029,7 +1030,7 @@ PanelKeyCatcher {
             // The buttons stay faint until the row is under the cursor,
             // and `active` already covers that for both mouse and keys.
 
-            Behavior on opacity { NumberAnimation { duration: 80 } }
+            Behavior on opacity { NumberAnimation { duration: HerdrStore.still ? 0 : 80 } }
 
             PanelActionButton {
               Accessible.name: "Open session"
