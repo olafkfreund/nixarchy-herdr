@@ -75,4 +75,11 @@ None yet.
 
 ## Evidence
 
+- 1: `node tests/settings-view.cjs`, `bash tests/settings-view.sh`, `bash tests/qml-load.sh` → exit 0
+- 1 red: `node tests/settings-view.cjs` before the change → AssertionError
+- 1 red: the old arguments given to the 4.6.3 command → "Unknown option: In Workspace 3"
+- O1: the new arguments given to the 4.6.3 and the edge command, with a stand-in `busctl` → the same call from both
+- O2: `node tests/settings-view.cjs` → no `<`, `>`, `&` or `://` from a title, and no line starts with one
+- O3: `jq .version manifest.json` → 2.0.1
+
 ## Review triage
