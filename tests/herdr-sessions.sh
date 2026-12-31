@@ -39,6 +39,8 @@ export FAKE_REAL_PGREP
 FAKE_REAL_PGREP=$(command -v pgrep)
 # Anything herdr set in the calling shell is not the fake's business.
 for var in ${!HERDR_@}; do unset "$var"; done
+# And no config of the user's may be found: HOME decides.
+unset XDG_CONFIG_HOME
 
 # The fake herdr. `session list` names one running session, s1; its snapshot
 # has one agent, or FAKE_AGENTS and FAKE_TABS in its place, and is padded out
@@ -104,7 +106,14 @@ case "$1 ${2-}" in
   "machine list")
     sleep "${FAKE_MACHINE_SLEEP:-0}" >/dev/null 2>&1
     printf '%s\n' "${FAKE_MACHINES-[]}" ;;
-  "config check") printf '%b' "${FAKE_CHECK-config: ok\n}"; exit "${FAKE_CHECK_RC:-0}" ;;
+  "config check")
+    if [[ -n ${HERDR_CONFIG_PATH-} ]]; then
+      printf '%s' "$HERDR_CONFIG_PATH" > "$FAKE_LOG.checked"; cat "$HERDR_CONFIG_PATH" > "$FAKE_LOG.bytes"
+      stat -c %a "$HERDR_CONFIG_PATH" > "$FAKE_LOG.mode"
+    fi
+    eval "${FAKE_CHECK_HOOK-}"
+    sleep "${FAKE_CHECK_SLEEP:-0}" >/dev/null 2>&1
+    printf '%b' "${FAKE_CHECK-config: ok\n}"; exit "${FAKE_CHECK_RC:-0}" ;;
   "--version "*) printf '%s\n' "${FAKE_VERSION-herdr 0.9.5}" ;;
   *) exit 1 ;;
 esac
@@ -129,6 +138,18 @@ printf '%s' "${FAKE_SSH_OUT-}"
 sleep "${FAKE_SSH_SLEEP:-0}" >/dev/null 2>&1
 while [[ $# -gt 0 && $1 != -- ]]; do shift; done
 shift 2
+if [[ -n ${FAKE_SSH_HOME-} ]]; then export HOME=$FAKE_SSH_HOME; unset XDG_CACHE_HOME; fi
+# Only the first bytes of what was sent arrive.
+[[ -z ${FAKE_SSH_CUT-} ]] || { head -c "$FAKE_SSH_CUT" | bash -c "$*"; exit; }
+# config-receive's answer is lost: 1 after it ran, 2 while it still runs.
+case ${FAKE_SSH_LOSE-}$* in
+  1*config-receive*) bash -c "$*" > "$FAKE_LOG.lost"; exit 255 ;;
+  3*config-receive*) exit 255 ;; # never ran
+  5*config-receive*) bash -c "$*" | true; exit 255 ;; # nobody reads the answer
+  4*config-receive*) bash -c "$*" > "$FAKE_LOG.lost"; head -c 9000000 /dev/zero | tr '\0' ' '; exit 0 ;;
+  2*config-receive*) cat > "$FAKE_LOG.sent"
+    (sleep 1; exec bash -c "$*" < "$FAKE_LOG.sent") > "$FAKE_LOG.lost" 2>&1 & exit 255 ;;
+esac
 [[ -z ${FAKE_SSH_PIPE-} ]] || { bash -c "$*" | head -c 1 >/dev/null; exit; }
 exec bash -c "$*"
 FAKE
@@ -318,7 +339,7 @@ reset() {
     FAKE_APP_DO_ERROR FAKE_APP_DO_ERROR_ONCE FAKE_APP_PIDS \
     FAKE_HC_IDLE FAKE_HC_READ_SLEEP FAKE_CLIENTS_FAIL FAKE_APP_STATUS_FAIL FAKE_APP_COMM \
     FAKE_EXPLAIN FAKE_EXPLAIN_ERR FAKE_EXPLAIN_ERR_BYTES FAKE_EXPLAIN_NL FAKE_EXPLAIN_RC FAKE_EXPLAIN_SLEEP FAKE_EXPLAIN_BYTES \
-    FAKE_MACHINES FAKE_MACHINE_SLEEP FAKE_CHECK FAKE_CHECK_RC FAKE_VERSION \
+    FAKE_MACHINES FAKE_MACHINE_SLEEP FAKE_CHECK FAKE_CHECK_RC FAKE_CHECK_HOOK FAKE_CHECK_SLEEP FAKE_SSH_HOME FAKE_SSH_CUT FAKE_SSH_LOSE FAKE_VERSION \
     FAKE_TAILSCALE FAKE_TAILSCALE_SLEEP FAKE_TAILSCALE_BYTES FAKE_TAILSCALE_RC FAKE_TAILSCALE_HOLD \
     FAKE_LOG_STDIN FAKE_SSH_RC FAKE_READ_RC FAKE_READ_ERR FAKE_HC_MESSAGE FAKE_HC_OUT_BYTES
   mkdir -p "$HOME/.config/herdr-app"
@@ -2341,5 +2362,359 @@ check "115 demo: nothing asked" test ! -s "$FAKE_LOG"
 check "116 demo list says so" jq -e '.demo == true' <<<"$("$script" list)"
 check "116 demo app-list says so" jq -e '.demo == true' <<<"$("$script" app-list)"
 "$script" demo off >/dev/null
+
+# Case 117: herdr's config on a host (#48). "h1" is another temporary home.
+far="$tmp/far" conf="$tmp/far/.config/herdr/config.toml"
+new_host() { reset; chmod -R u+w "$far" 2>/dev/null || true; rm -rf -- "$far"; mkdir -p "${conf%/*}"
+  printf '# old MARKER\n' > "$conf"; export FAKE_SSH_RUN=1 FAKE_SSH_HOME=$far; }
+# Whatever is read here is written next, so it has to be in the test's own folder.
+far_read() { out=$("$script" --host h1 config-read); state=$(jq -r '.state // ""' <<<"$out")
+  case $(jq -r '.real // ""' <<<"$out") in ""|"$tmp"/*) ;; *) echo "FAIL a config outside the test: $out"; exit 1 ;; esac; }
+far_write() { out=$("$script" --host h1 config-write "$state" "$tmp/new.toml"); }
+leftovers() { find "$far" -name '.config.toml.*'; }
+backups() { find "$far" -name '*.bak-*' | sort; }
+# kept <case>: nothing on the host changed, and nothing unfinished is left.
+kept() { check "host config, $1: the old file stays" test "$(cat "$conf")" = '# old MARKER'
+  check "host config, $1: nothing left behind" test -z "$(leftovers)"; }
+printf '# new MARKER\n' > "$tmp/new.toml"
+sha=$(printf x | sha256sum | cut -c1-64)
+
+
+# shellcheck disable=SC2016,SC2155,SC2329,SC2030,SC2031 # jq's variables, hooks for later, functions called through check
+case_117() {
+new_host; chmod 640 "$conf"; far_read
+check "117 read" jq -e --arg real "$conf" '.ok and .managed == "" and .real == $real and (.content | @base64d) == "# old MARKER\n"' <<<"$out"
+far_write
+check "117 saved" jq -e '.ok and .saved' <<<"$out"
+check "117 the new file is there" cmp "$tmp/new.toml" "$conf"
+check "117 with the old permissions" test "$(stat -c %a "$conf")" = 640
+check "117 the backup is named" test "$(jq -r .backup <<<"$out")" = "$(backups)"
+check "117 the backup is the old file" test "$(cat "$(backups)")" = '# old MARKER'
+check "117 herdr checked these bytes" cmp "$tmp/new.toml" "$FAKE_LOG.bytes"
+check "117 in a file beside it, not in place" grep -q '/\.config\.toml\.' "$FAKE_LOG.checked"
+check "117 that only the user can read" test "$(cat "$FAKE_LOG.mode")" = 600
+check "117 nothing left behind" test -z "$(leftovers)"
+check "117 no content in an argument" test -z "$(grep -F -e MARKER -e "$(base64 -w0 < "$tmp/new.toml")" "$FAKE_LOG")"
+far_write
+check "117 a second save from the old state" error_is "h1: the file changed on the host while you were editing"
+
+# On Ubuntu 26.04 readlink answers an empty name with the current folder.
+mkdir -p "$tmp/uutils"; real_readlink=$(command -v readlink)
+printf '#!/bin/bash\n[[ -n ${!#} ]] || exec pwd\nexec %q "$@"\n' "$real_readlink" > "$tmp/uutils/readlink"; chmod +x "$tmp/uutils/readlink"
+new_host; far_read; PATH="$tmp/uutils:$PATH" far_write
+check "117 saved where readlink takes an empty name" jq -e '.ok and .saved' <<<"$out"
+# Three saves in one second: the clock stands still.
+mkdir -p "$tmp/clock"; printf '#!/bin/sh\necho 20260101T000000Z\n' > "$tmp/clock/date"; chmod +x "$tmp/clock/date"
+new_host; for i in 1 2 3; do printf '# %s\n' "$i" > "$conf"; far_read; PATH="$tmp/clock:$PATH" far_write; done
+check "117 three saves in one second: three names" diff <(backups) <(printf '%s\n' "$conf.bak-20260101T000000Z"{,-2,-3})
+check "117 three saves in one second: each file" test "$(cat "$conf.bak-20260101T000000Z"{,-2,-3})" = $'# 1\n# 2\n# 3'
+# Who may read it. A group is needed that is not the user's first one.
+second_group=$(id -G | tr ' ' '\n' | grep -vx "$(id -g)" | head -1) || second_group=""
+if [[ -n $second_group ]]; then
+  new_host; chgrp "$second_group" "$conf"; chmod 640 "$conf"; far_read; far_write
+  check "117 the group stays, in the file and the backup" test "$(stat -c '%g %a' "$conf" "$(backups)" | sort -u)" = "$second_group 640"
+fi
+new_host; chmod 600 "$conf"; far_read; export FAKE_CHECK_HOOK="cp '$conf' '$far/n'; chmod 644 '$far/n'; mv '$far/n' '$conf'"; far_write
+check "117 opened up meanwhile: the backup is as private as what was read" test "$(stat -c %a "$(backups)")" = 600
+new_host; rm -rf "$far/.config"; far_read
+check "117 no file yet" jq -e '.ok and .content == "" and .managed == ""' <<<"$out"
+far_write
+check "117 no file yet: made, for the user only, without a backup" test "$(stat -c %a "$conf") $(backups | wc -l) $(jq -r .backup <<<"$out")" = "600 0 "
+new_host; rm "$conf"; far_read; printf '# mine\n' > "$conf"; far_write
+check "117 a file that appeared meanwhile" error_is "h1: the file changed on the host while you were editing"
+check "117 a file that appeared meanwhile stays" test "$(cat "$conf")" = '# mine'
+
+# Not accepted.
+for how in "FAKE_CHECK=config: issues found\nunknown config key EVIL\e[31m FAKE_CHECK_RC=1" "FAKE_CHECK=usage FAKE_CHECK_RC=2" \
+    "FAKE_CHECK=config: ok\n FAKE_CHECK_RC=1" "FAKE_CHECK=config: issues found\n FAKE_CHECK_RC=0" "FAKE_CHECK_SLEEP=20 FAKE_CHECK_RC=0"; do
+  new_host; far_read
+  [[ $how != FAKE_CHECK=* ]] || export FAKE_CHECK="$(sed 's/^FAKE_CHECK=//; s/ FAKE_CHECK_RC=.*//' <<<"$how")"
+  [[ $how != FAKE_CHECK_SLEEP* ]] || export FAKE_CHECK_SLEEP=20
+  export FAKE_CHECK_RC="${how##*=}"
+  far_write
+  check "117 not accepted [${how:0:40}]" jq -e '.refused and .error == "h1: herdr does not accept the new file" and (.reasons | contains("\u001b") | not)' <<<"$out"
+  kept "not accepted [${how:0:40}]"
+  check "117 not accepted: no backup either" test -z "$(backups)"
+done
+}
+case_117
+
+# Case 118: a config that changed meanwhile, or is not to be edited (#48).
+# shellcheck disable=SC2016,SC2155,SC2329,SC2030,SC2031 # jq's variables, hooks for later, functions called through check
+case_118() {
+# Changed between the read and the write, and between the check and the move.
+twin="cp -p '$conf' '$far/twin'; ln -sf '$far/twin' '$conf'"
+for change in "printf '# mine\n' > '$conf'" "chmod 600 '$conf'; chmod 604 '$conf'" "cp -p '$conf' '$far/n'; mv '$far/n' '$conf'" "$twin"; do
+  for moment in before during; do
+    new_host; far_read
+    if [[ $moment == before ]]; then eval "$change"; else export FAKE_CHECK_HOOK=$change; fi
+    far_write
+    check "118 changed $moment [${change:0:24}]" error_is "h1: the file changed on the host while you were editing"
+    check "118 changed $moment [${change:0:24}]: that stays" test "$(cat "$conf")" != "$(cat "$tmp/new.toml")"
+    check "118 changed $moment [${change:0:24}]: nothing left" test -z "$(leftovers)"
+  done
+done
+new_host; far_read; export FAKE_CHECK_HOOK='printf "# other\n" > "$HERDR_CONFIG_PATH"'; far_write
+check "118 a candidate changed after its check" error_is "h1: could not write the config"
+kept "a candidate changed after its check"
+new_host; far_read; export FAKE_CHECK_SLEEP=2; out=$(HERDR_TEST_CONFIG_DEADLINE=1 "$script" --host h1 config-write "$state" "$tmp/new.toml")
+check "118 too late to move" error_is "h1: saving took too long; nothing was changed"
+kept "too late to move"
+
+# Not to be edited.
+new_host; mkdir -p "$tmp/store2"; cp "$conf" "$tmp/store2/c.toml"; far_read; writable=$state
+ln -sf "$tmp/store2/c.toml" "$far/middle"; ln -sf "$far/middle" "$conf"
+export HERDR_TEST_STORE="$tmp/store2"; far_read
+check "118 managed, through two links" jq -e --arg r "$tmp/store2/c.toml" '.ok and .managed == "nix" and .real == $r' <<<"$out"
+far_write
+check "118 managed: no write" error_is "h1: the config is managed by NixOS or Home Manager"
+state=$writable; far_write
+check "118 managed only after the read: no write" error_is "h1: the config is managed by NixOS or Home Manager"
+unset HERDR_TEST_STORE
+new_host; chmod 400 "$conf"; far_read
+check "118 read-only file" jq -e '.managed == "read-only"' <<<"$out"
+far_write; check "118 read-only file: no write" error_is "h1: the config is read-only"
+new_host; chmod 500 "${conf%/*}"; far_read
+check "118 read-only folder" jq -e '.managed == "read-only"' <<<"$out"
+far_write; check "118 read-only folder: no write" error_is "h1: the config is read-only"
+chmod 700 "${conf%/*}"
+mkdir -p "$tmp/owner"; real_stat=$(command -v stat)
+printf '#!/bin/bash\n%s "$@" | sed -E "s/^([0-9]+ [0-9]+) [0-9]+ /\\1 4242 /"\n' "$real_stat" > "$tmp/owner/stat"; chmod +x "$tmp/owner/stat"
+new_host; out=$(HOME=$far PATH="$tmp/owner:$PATH" "$script" config-read)
+check "118 another owner" jq -e '.managed == "read-only"' <<<"$out"
+new_host; ln -sf "$far/gone" "$conf"; far_read
+check "118 a link to nothing" error_is "h1: the config is a link to a file that is not there"
+new_host; rm "$conf"; mkdir "$conf"; far_read
+check "118 a folder" error_is "h1: the config is not a regular file"
+
+# Text only, on both sides.
+bad() { local want=$1; new_host; cp "$tmp/bad" "$conf"; far_read; check "118 [$want]" error_is "h1: $want"
+  cp "$conf" "$tmp/bad.toml"; new_host; far_read; : > "$FAKE_LOG"
+  out=$("$script" --host h1 config-write "$state" "$tmp/bad.toml"); check "118 sending [$want]" error_is "$want"
+  check "118 sending [$want]: nothing sent" test ! -s "$FAKE_LOG"; }
+head -c 262145 /dev/zero | tr '\0' x > "$tmp/bad"; bad "the config is too large"
+printf 'a\xff\n' > "$tmp/bad"; bad "the config is not UTF-8 text"
+for bytes in '\xf5\x80\x80\x80' '\xf4\x90\x80\x80' '\xed\xa0\x80' '\xc0\xaf'; do
+  printf 'a%b\n' "$bytes" > "$tmp/bad"; bad "the config is not UTF-8 text"; done
+printf 'a\e[2Jb\n' > "$tmp/bad"; bad "the config has control characters in it"
+printf 'a\0b\n' > "$tmp/bad"; bad "the config has control characters in it"
+printf 'a\xc2\x9bb\n' > "$tmp/bad"; bad "the config has control characters in it"
+new_host; far_read; printf 'a = 1\r\n\t# \xc3\xa9 no last line break' > "$tmp/odd.toml"
+out=$("$script" --host h1 config-write "$state" "$tmp/odd.toml")
+check "118 carriage return, tab and no last line break arrive" cmp "$tmp/odd.toml" "$conf"
+new_host; far_read; head -c 262144 /dev/zero | tr '\0' x > "$tmp/big.toml"
+out=$("$script" --host h1 config-write "$state" "$tmp/big.toml")
+check "118 256 KB arrive" cmp "$tmp/big.toml" "$conf"
+far_read; check "118 256 KB come back" test "$(jq -r .content <<<"$out" | base64 -d | wc -c)" = 262144
+}
+case_118
+
+# Case 119: a host that lies, a connection that breaks, two writers (#48).
+# shellcheck disable=SC2016,SC2155,SC2329,SC2030,SC2031 # jq's variables, hooks for later, functions called through check
+case_119() {
+# A host that lies. Each has to be refused as a whole.
+good=$(jq -nc --arg s "$sha" '{ok: true, state: $s, sha: $s, there: true, real: "/c", managed: "", content: "eA=="}')
+reset; out=$(FAKE_SSH_OUT=$good "$script" --host h1 config-read)
+check "119 the forged answers start from a good one" jq -e .ok <<<"$out"
+for forge in '.sha = "x"' '.state = "$(id)"' '.managed = "EVIL"' '.content = "eQ=="' '.content = 1' '.content = "G1sySg=="' \
+    '., .' '[.]' 'del(.real)' '.there = 1' '{ok: false, error: "EVIL"}' '{ok: true, saved: true, backup: "/b"}'; do
+  out=$(FAKE_SSH_OUT=$(jq -c "$forge" <<<"$good") "$script" --host h1 config-read)
+  check "119 forged [$forge]" error_is "unexpected output from h1"
+done
+out=$(FAKE_SSH_OUT=$(jq -c '.real = "/c\u001b[2J\nEVIL"' <<<"$good") "$script" --host h1 config-read)
+check "119 a path is cleaned" jq -e '.real == "/c[2J"' <<<"$out"
+
+# What arrives in part. The script's last case starts only at its esac.
+sent() { { printf 'HERDR_NEW_CONFIG='; base64 -w0 < "$tmp/new.toml"; printf '\n'; cat "$script"; } | wc -c; }
+total=$(sent)
+unknown() { jq -e --argjson p "$1" '.ok == false and .unknown and .placed == $p' <<<"$out"; }
+for cut in 10 25 2000 $((total - 6)); do
+  new_host; far_read; out=$(FAKE_SSH_CUT=$cut "$script" --host h1 config-write "$state" "$tmp/new.toml")
+  check "119 cut at $cut of $total: unknown" unknown false
+  kept "cut at $cut"
+done
+new_host; far_read; out=$(FAKE_SSH_CUT=$((total - 1)) "$script" --host h1 config-write "$state" "$tmp/new.toml")
+check "119 only the last line break missing: saved" jq -e .saved <<<"$out"
+
+new_host; far_read; out=$(FAKE_SSH_LOSE=1 "$script" --host h1 config-write "$state" "$tmp/new.toml")
+check "119 saved, but the answer is lost" unknown true
+check "119 saved, but the answer is lost: no backup is claimed" jq -e 'has("backup") | not' <<<"$out"
+new_host; far_read; out=$(FAKE_SSH_LOSE=2 "$script" --host h1 config-write "$state" "$tmp/new.toml")
+check "119 still running when we look: could not tell" unknown false
+check "119 still running when we look: it may finish" jq -e '.error | contains("may still finish")' <<<"$out"
+for ((i = 0; i < 100; i++)); do cmp -s "$tmp/new.toml" "$conf" && break; sleep 0.1; done
+check "119 and it did" cmp "$tmp/new.toml" "$conf"
+# Whoever reports to a closed connection still cleans up.
+new_host; far_read; export FAKE_CHECK_HOOK="printf '# mine\n' > '$conf'"
+out=$(FAKE_SSH_LOSE=5 "$script" --host h1 config-write "$state" "$tmp/new.toml")
+check "119 refused with nobody listening: nothing left behind" test -z "$(leftovers)"
+# An empty file and no file have the same bytes.
+new_host; rm "$conf"; far_read; : > "$tmp/empty.toml"
+out=$(FAKE_SSH_LOSE=3 "$script" --host h1 config-write "$state" "$tmp/empty.toml")
+check "119 an empty file that was never made is not in place" unknown false
+new_host; far_read; out=$(FAKE_SSH_LOSE=4 "$script" --host h1 config-write "$state" "$tmp/new.toml")
+check "119 saved, with far too much for an answer" unknown true
+reset; out=$(FAKE_SSH_RC=255 "$script" --host h1 config-write "$sha" "$tmp/new.toml")
+check "119 no connection at all" unknown false
+
+# The receiving side is no command for a person.
+new_host
+out=$(HOME=$far HERDR_NEW_CONFIG=eA== "$script" config-receive "$sha" "$sha")
+check "119 config-receive from a file" error_is "config-receive is for config-write only"
+out=$(HOME=$far bash -s -- config-receive "$sha" "$sha" < "$script")
+check "119 config-receive without a file in front" error_is "config-receive is for config-write only"
+out=$("$script" config-write "$sha" "$tmp/new.toml")
+check "119 config-write without a host" error_is "config-write needs --host"
+receive() { { printf 'HERDR_NEW_CONFIG=%s\n' "$1"; cat "$script"; } | HOME=$far bash -s -- config-receive "$2" "$3"; }
+far_read
+out=$(receive 'eA==' "$state" "$(printf y | sha256sum | cut -c1-64)")
+check "119 other bytes than announced" error_is "the new file did not arrive whole"
+kept "other bytes than announced"
+
+# One writer at a time, and a killed one holds nothing up.
+new_host; far_read; mkdir -p "$far/.cache/omarchy-herdr"; chmod 700 "$far/.cache/omarchy-herdr"
+exec 8> "$far/.cache/omarchy-herdr/config.lock"; flock 8; far_write
+check "119 a second writer" error_is "h1: another change is being saved; try again"
+kept "a second writer"
+exec 8>&-
+# Every process above the fake herdr that is the script on the host.
+export FAKE_CHECK_HOOK='p=$$; while p=$(ps -o ppid= -p "$p" | tr -d " ") && [[ -n $p && $p != 1 ]]; do
+  [[ $(tr "\0" " " < "/proc/$p/cmdline") != "bash -s -- config-receive"* ]] || all="${all-} $p"; done; kill -9 $all'
+far_write; check "119 a killed writer: unknown" unknown false
+check "119 a killed writer: the old file" test "$(cat "$conf")" = '# old MARKER'
+unset FAKE_CHECK_HOOK; far_write
+check "119 after a killed writer" jq -e .saved <<<"$out"
+
+# A backup that cannot be finished never gets its name.
+mkdir -p "$tmp/nocat"; printf '#!/bin/bash\nif [[ $* == *config.old* ]]; then printf "#"; exit 1; fi\nexec %s "$@"\n' "$(command -v cat)" > "$tmp/nocat/cat"; chmod +x "$tmp/nocat/cat"
+new_host; far_read; out=$(PATH="$tmp/nocat:$PATH" "$script" --host h1 config-write "$state" "$tmp/new.toml")
+check "119 no whole backup, no save" error_is "h1: could not keep a backup"
+kept "no whole backup"; check "119 no part of a backup" test -z "$(backups)"
+
+# The three places herdr reads from.
+new_host; mkdir -p "$tmp/xdg/herdr"; printf 'xdg' > "$tmp/xdg/herdr/config.toml"; printf 'env' > "$tmp/env.toml"
+out=$(HOME=$far XDG_CONFIG_HOME="$tmp/xdg" "$script" config-read); check "119 XDG_CONFIG_HOME" jq -e '(.content | @base64d) == "xdg"' <<<"$out"
+out=$(HOME=$far XDG_CONFIG_HOME="$tmp/xdg" HERDR_CONFIG_PATH="$tmp/env.toml" "$script" config-read)
+check "119 HERDR_CONFIG_PATH" jq -e '(.content | @base64d) == "env"' <<<"$out"
+"$script" demo on >/dev/null; : > "$FAKE_LOG"
+for c in "config-read" "config-write $sha $tmp/new.toml"; do
+  # shellcheck disable=SC2086 # two arguments
+  out=$("$script" --host h1 $c); check "119 demo: $c" error_is "the demo is on"
+done
+check "119 demo: nothing asked" test ! -s "$FAKE_LOG"
+"$script" demo off >/dev/null
+reset
+}
+case_119
+
+# Case 120: the edit in a terminal (#48). `script` gives it one; what is typed comes in on stdin.
+# shellcheck disable=SC2016,SC2329,SC2030,SC2031 # as in case 117
+case_120() {
+local shown asked copies="$HOME/.cache/omarchy-herdr/config"
+printf '#!/bin/bash\nprintf "editor %%s\\n" "$*" >> "$FAKE_LOG"\neval "${FAKE_EDIT-}"\n' > "$tmp/bin/fake-editor"; chmod +x "$tmp/bin/fake-editor"
+export EDITOR='fake-editor --flag'; unset VISUAL
+# type_in <keys...>: runs the edit with these lines typed, then Ctrl-D for every question left.
+# The input stays open a while after them: `script` waits two seconds when it ends.
+type_in() { shown=$(in_terminal < <(for line in "$@"; do printf '%s\n' "$line"; done; printf '\4\4\4\4'; exec sleep 9) | tr -d '\r'); }
+in_terminal() { timeout 30 script -qec "$script --host h1 config-edit" /dev/null; }
+saves() { grep -c 'config-receive' "$FAKE_LOG" || true; }
+says() { check "120 $1" grep -qF -- "$2" <<<"$shown" || printf '  got: %s\n' "$shown"; }
+fresh() { new_host; rm -rf -- "$copies"; export FAKE_EDIT='printf "# new MARKER\n" > "$2"'; }
+
+fresh; type_in y ''
+says "the difference: old" '-# old MARKER'; says "the difference: new" '+# new MARKER'
+says "the question" 'Save this on h1? [y/N]'; says "the backup" "The old file is $(backups)"; says "the next step" 'herdr server reload-config'
+check "120 saved" cmp "$tmp/new.toml" "$conf"
+check "120 one save" test "$(saves)" = 1
+check "120 the editor, with its argument and the private copy" grep -q "^editor --flag $copies/h1\.[A-Za-z0-9]*/config.toml$" "$FAKE_LOG"
+check "120 the copy is gone after a save" test -z "$(find "$copies" -type f)"
+check "120 no content in an argument" test -z "$(grep -F MARKER "$FAKE_LOG")"
+for asked in '' n x; do
+  fresh; type_in "$asked" ''
+  check "120 answer [$asked]: not saved" test "$(saves) $(cat "$conf")" = '0 # old MARKER'
+  check "120 answer [$asked]: the copy is kept" cmp "$tmp/new.toml" "$(find "$copies" -name config.toml)"
+  check "120 the copy is named last [$asked]" grep -qF "Your copy: $(find "$copies" -name config.toml)" <<<"$shown"
+  check "120 and only for the user [$asked]" test -z "$(find "$copies" -perm /077)"
+done
+fresh; type_in; check "120 the input ends at the question" test "$(saves) $(find "$copies" -name config.toml | wc -l)" = '0 1'
+fresh; export FAKE_EDIT=:; type_in '' q ''
+says "nothing changed" 'Nothing has changed yet.'
+check "120 nothing changed: no question, no save, no copy" test "$(saves) $(grep -c 'Save this' <<<"$shown") $(find "$copies" -type f | wc -l)" = '0 0 0'
+fresh; export FAKE_EDIT=:; type_in; check "120 the input ends while nothing changed" test "$(saves)" = 0
+# An editor that returns at once and saves later.
+fresh; export FAKE_EDIT='(sleep 1; printf "# new MARKER\n" > "$2") >/dev/null 2>&1 &'
+shown=$(in_terminal < <(sleep 2; printf '\n'; sleep 0.5; printf 'y\n\n'; exec sleep 9))
+check "120 an editor with its own window" cmp "$tmp/new.toml" "$conf"
+# An editor's own files are not ours to delete.
+fresh; export FAKE_EDIT='printf "# new MARKER\n" > "$2"; printf x > "$2~"'; type_in y ''
+says "files of the editor" 'Your editor left files in'
+check "120 files of the editor stay, the copy does not" test "$(find "$copies" -type f -printf '%f\n')" = 'config.toml~'
+# No difference on screen, no question.
+mkdir -p "$tmp/nodiff"; printf '#!/bin/sh\nexit 2\n' > "$tmp/nodiff/diff"; chmod +x "$tmp/nodiff/diff"
+fresh; PATH="$tmp/nodiff:$PATH" type_in y ''
+says "no difference to show" 'Could not show the difference'
+check "120 no difference to show: no question, no save, the copy kept" test "$(grep -c 'Save this' <<<"$shown") $(saves) $(find "$copies" -name config.toml | wc -l)" = '0 0 1'
+# And one that saves again while the question is open.
+fresh; export FAKE_EDIT='printf "# new MARKER\n" > "$2"; (sleep 1.5; printf "# LATER\n" > "$2") >/dev/null 2>&1 &'
+shown=$(in_terminal < <(sleep 4; printf 'y\n\n'; exec sleep 9) | tr -d '\r')
+check "120 what was shown is what is saved" cmp "$tmp/new.toml" "$conf"
+says "the later edit is not saved" 'Your copy has changed since'
+check "120 the later edit is kept" grep -qx '# LATER' "$(find "$copies" -name config.toml)"
+
+fresh; export FAKE_CHECK='config: issues found\nunknown config key x\xe2\x80\xae\n' FAKE_CHECK_RC=1; type_in y n ''
+says "refused: the reason, with what turns text made visible" 'unknown config key x<text direction>'
+check "120 refused: the editor opened once, the copy is kept" test "$(grep -c '^editor' "$FAKE_LOG") $(find "$copies" -name config.toml | wc -l)" = '1 1'
+fresh; export FAKE_CHECK='config: issues found\n' FAKE_CHECK_RC=1; type_in y '' n
+check "120 refused: edit again" test "$(grep -c '^editor' "$FAKE_LOG") $(saves)" = '2 1'
+fresh; export FAKE_CHECK='config: issues found\n' FAKE_CHECK_RC=1; type_in y
+check "120 refused: the input ends" test "$(grep -c '^editor' "$FAKE_LOG")" = 1
+fresh; export FAKE_EDIT='printf "a\e[2Jb\n" > "$2"'; type_in n ''
+check "120 control characters are not shown or sent" test "$(saves) $(grep -c $'\e\\[2J' <<<"$shown")" = '0 0'
+fresh; export FAKE_EDIT='printf "a\r\xe2\x80\xaeb\n" > "$2"'
+shown=$(in_terminal < <(printf 'n\n\n'; exec sleep 9))
+says "what could hide a change is made visible" '+a^M<text direction>b'
+fresh; export FAKE_EDIT="printf '# new MARKER\n' > \"\$2\"; printf '# mine\n' > '$conf'"; type_in y ''
+says "changed on the host" 'the file changed on the host while you were editing'
+check "120 changed on the host: that stays, and so does the copy" test "$(cat "$conf") $(find "$copies" -name config.toml | wc -l)" = '# mine 1'
+fresh; export FAKE_SSH_LOSE=1; type_in y ''
+says "no answer" 'the new file is in place'; check "120 no answer: the copy is kept" test "$(find "$copies" -name config.toml | wc -l)" = 1
+
+# The terminal is closed at the question.
+fresh; script -qefc "$script --host h1 config-edit" "$tmp/closed" < <(exec sleep 20) >/dev/null 2>&1 &
+bg+=("$!"); local term
+for ((i = 0; i < 100; i++)); do grep -qF 'Save this' "$tmp/closed" 2>/dev/null && break; sleep 0.1; done
+term=$("$FAKE_REAL_PGREP" -f "script -qefc $script --host h1" | head -1); kill -HUP "$term"; sleep 1
+check "120 closed at the question: the script is gone" test -z "$("$FAKE_REAL_PGREP" -f "^/bin/bash $script --host h1 config-edit")"
+check "120 closed at the question: nothing saved, the copy kept" test "$(saves) $(find "$copies" -name config.toml | wc -l)" = '0 1'
+rm -f -- "$tmp/closed"
+
+# Managed: shown, and nothing else.
+printf '#!/bin/bash\nprintf "pager %%s|%%s|%%s\\n" "${LESS-}" "${LESSOPEN-}" "$LESSSECURE" >> "$FAKE_LOG"; cat -- "${@: -1}"\n' > "$tmp/bin/less"; chmod +x "$tmp/bin/less"
+fresh; mkdir -p "$tmp/store3"; cp "$conf" "$tmp/store3/c.toml"; ln -sf "$tmp/store3/c.toml" "$conf"
+export HERDR_TEST_STORE="$tmp/store3" LESS=-R LESSOPEN='|evil %s'; type_in '' ''; unset HERDR_TEST_STORE LESS LESSOPEN
+says "managed: the reason" 'managed by NixOS or Home Manager'; says "managed: the origin" "The file is $tmp/store3/c.toml"; says "managed: the content" '# old MARKER'
+check "120 managed: a tame pager" grep -qx 'pager ||1' "$FAKE_LOG"
+check "120 managed: no editor and no save" test "$(grep -c '^editor' "$FAKE_LOG") $(saves)" = '0 0'
+rm -f -- "$tmp/bin/less"
+reset; export FAKE_SSH_RC=255 FAKE_SSH_ERR='Permission denied (publickey).'; type_in ''
+says "a host that refuses" 'h1: ssh login refused'
+"$script" demo on >/dev/null; reset; type_in ''; says "demo" 'This is the demo'; check "120 demo: nothing asked" test ! -s "$FAKE_LOG"
+out=$("$script" --host h1 config-open); check "120 demo: no terminal" error_is "the demo is on"
+"$script" demo off >/dev/null
+
+# Opening the terminal.
+reset; out=$(FAKE_TERM_SLEEP=2 "$script" --host h1 config-open)
+check "120 a terminal opens" jq -e '. == {ok: true}' <<<"$out"
+check "120 one terminal" test "$(grep -c '^foot-launched' "$FAKE_LOG")" = 1
+out=$(FAKE_FOOT_RC=1 "$script" --host h1 config-open); check "120 a terminal that ends at once" error_is "the terminal exited at once"
+out=$("$script" config-open); check "120 no host" error_is "config-open needs --host"
+out=$("$script" --host h1 config-edit </dev/null); check "120 not in a terminal" error_is "config-edit needs a terminal"
+# Its window is no session's, also for a host with herdr's own name.
+reset; export FAKE_SESSIONS='[{"name":"default","default":true,"running":true,"session_dir":"/nonexistent"}]'
+fake_client herdr-sessions --host herdr config-edit; fake_windows "${bg[-1]}" 1
+out=$("$script" list); check "120 the window is not taken for a session" jq -e '.sessions | map([.name, .windowAddress]) == [["default", ""]]' <<<"$out"
+stop_bg; reset
+}
+case_120
 
 exit "$failed"

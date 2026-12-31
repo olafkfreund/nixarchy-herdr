@@ -47,6 +47,7 @@ m                          → Your hosts: how they are, add and remove
 ── Hosts (after m) ───────────────
 RETURN                     → Add the suggestion, or test the host again
 t                          → Test the selected machine
+e                          → Edit that host's herdr config in a terminal (asks before saving)
 n                          → Type a name to add
 x                          → Remove the host from your list (asks first)
 r                          → Look for suggestions and test your hosts again
