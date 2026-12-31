@@ -84,7 +84,7 @@ Keep other keys when you edit `herdr.json`, and check it with `jq . ~/.config/om
 
 **A remote host** needs `bash`, `jq` and `herdr` on the ssh user's `PATH`, and a key that
 logs in without a question. For the kill action it also needs `ss`, `grep`, `awk` and a
-readable `/proc`. Nothing is installed there. Check a host the user named:
+readable `/proc`, and to edit its config `flock`, `sha256sum`, `base64` and `iconv`. Nothing is installed there. Check a host the user named:
 
 ```bash
 ssh -o BatchMode=yes razer 'command -v bash jq herdr'

@@ -182,6 +182,9 @@ Revert the PR. Older versions ignore what stays: backups on hosts, `config.lock`
 - Step 2: `remote_script` is split instead of started in a child: `remote_run` returns ssh's status and
   `remote_script` ends the script on it, as before. A child would have outlived a stopped parent.
 - Step 1: a backup is named after the real file (`<name>.bak-<UTC time>`), which is not `config.toml` when a link leads elsewhere.
+- Step 1: the answer of `config-read` also has `there`, because an empty file and no file have the same bytes.
+- Step 1: the group is kept as well as the permissions, and both come from what was read, not from the live file.
+- Step 5: `bwrap` gives sshd another `/etc/passwd`, so the user's own shell and home take no part. Without it the test is skipped.
 
 ## Evidence
 
@@ -192,7 +195,7 @@ Revert the PR. Older versions ignore what stays: backups on hosts, `config.lock`
 - 3: `bash tests/herdr-sessions.sh`, case 120, in a pseudo-terminal → 57 ok, 0 failed
 - 3 red: `bash tests/herdr-sessions.sh` on copies that send the live file, take Enter as yes, drop a newer copy, show raw text or edit a managed file → a case fails in each
 - 4: `bash tests/host-view.sh` → all cases pass, `config` is new
-- 5: `bash tests/config-ssh.sh` → 20 ok, 0 failed, over a real sshd on loopback
+- 5: `bash tests/config-ssh.sh` → 20 ok, 0 failed, over a real sshd on loopback, for which the user's home and shell are the test's own
 - 6: `node tests/docs.cjs` → docs ok; without `e` in README, AGENTS.md or the sheet it fails
 - O1: `bash tests/host-view.sh` → one start for a host, none for a suggestion; case 120 for the editor
 - O2: `bash tests/herdr-sessions.sh` → case 120
@@ -215,3 +218,21 @@ Revert the PR. Older versions ignore what stays: backups on hosts, `config.lock`
 - codex r1 F6 the way through stdin needs a full-size test and an exact limit => fixed (plan/2026-12-30-48-remote-config.md)
 - codex r1 F7 the loopback test does not show that it is isolated => fixed (plan/2026-12-30-48-remote-config.md)
 - codex r1 F8 several checks can pass with the feature broken => fixed (plan/2026-12-30-48-remote-config.md)
+- codex-diff r1: 12 findings
+- codex-diff r1 F1 [blocker] the fake host keeps XDG_CONFIG_HOME, so a test could write a real config => fixed (tests/herdr-sessions.sh)
+- codex-diff r1 F2 [blocker] backup and new file can be readable by more people than the old one => fixed (bin/herdr-sessions)
+- codex-diff r1 F3 [blocker] the question comes also when the difference could not be shown => fixed (bin/herdr-sessions)
+- codex-diff r1 F4 "in place" rests on the host's word, and an empty file looks like none => fixed (bin/herdr-sessions)
+- codex-diff r1 F5 an answer that is too large hides that the save may have worked => fixed (bin/herdr-sessions)
+- codex-diff r1 F6 a save by an open editor during the cleanup is deleted => fixed (bin/herdr-sessions)
+- codex-diff r1 F7 iconv lets bytes through that are no characters => fixed (bin/herdr-sessions)
+- codex-diff r1 F8 text-direction marks in paths and reasons are not made visible => fixed (bin/herdr-sessions)
+- codex-diff r1 F9 the loopback login runs the user's own shell first => fixed (tests/config-ssh.sh)
+- codex-diff r1 F10 the window test cannot fail => fixed (tests/herdr-sessions.sh)
+- codex-diff r1 F11 the backup-number test depends on the clock => fixed (tests/herdr-sessions.sh)
+- codex-diff r1 F12 the README names backups wrongly for other file names => fixed (README.md)
+- agy-diff r1: 4 findings
+- agy-diff r1 F1 "Removing it" does not name the kept copies and the second lock => fixed (README.md)
+- agy-diff r1 F2 an unexpected end of a child closes the terminal without naming the copy => fixed (bin/herdr-sessions)
+- agy-diff r1 F3 an empty argument after config-open, and no test of e during a save => fixed (tests/host-view.qml) for the test; the argument is how every action without a name is started
+- agy-diff r1 F4 AGENTS.md does not name the tools a host needs => fixed (AGENTS.md)

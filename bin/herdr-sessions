@@ -868,11 +868,13 @@ ssh_reason() {
 remote_script() {
   local rc=0
   remote_run "$1" || rc=$?
+  [[ -z $REMOTE_TOO_BIG ]] || die "$HOST answered with too much to read safely"
   (( rc == 0 )) || die "$(ssh_reason "$rc" "$RUN_DIR/remote.err")"
 }
 
 # remote_run <arguments> [seconds] [file]: the same, but ssh's status is the
 # caller's to judge. The file goes in front of the script on stdin.
+REMOTE_TOO_BIG=""
 remote_run() {
   local pid rc=0 input=$SCRIPT
   local -a SSH_OPTS
@@ -890,7 +892,8 @@ remote_run() {
   JOB_PIDS+=("$pid")
   wait "$pid" || rc=$?
   JOB_PIDS=()
-  (( $(stat -c %s -- "$RUN_DIR/remote.out") <= TOTAL_BYTE_CAP )) || die "$HOST answered with too much to read safely"
+  REMOTE_TOO_BIG=""
+  (( $(stat -c %s -- "$RUN_DIR/remote.out") <= TOTAL_BYTE_CAP )) || { REMOTE_TOO_BIG=1; return 1; }
   return "$rc"
 }
 
@@ -1483,7 +1486,11 @@ config_sha() {
 # config_text <file>: dies unless it is text that an editor and a terminal can be given.
 config_text() {
   (( $(wc -c < "$1") <= CONFIG_BYTE_CAP )) || die "the config is too large"
-  iconv -f UTF-8 -t UTF-8 < "$1" >/dev/null 2>&1 || die "the config is not UTF-8 text"
+  # iconv lets some through that are no characters: over U+10FFFF, and surrogates.
+  if ! iconv -f UTF-8 -t UTF-8 < "$1" >/dev/null 2>&1 ||
+      LC_ALL=C grep -aqE $'[\xc0\xc1\xf5-\xff]|\xf4[\x90-\xbf]|\xed[\xa0-\xbf]|\xe0[\x80-\x9f]|\xf0[\x80-\x8f]' "$1"; then
+    die "the config is not UTF-8 text"
+  fi
   # Tab, line feed and carriage return are text; the second line is U+0080 to U+009F.
   if (( $(LC_ALL=C tr -dc '\000-\010\013\014\016-\037\177' < "$1" | wc -c) > 0 )) ||
       LC_ALL=C grep -aq $'\xc2[\x80-\x9f]' "$1"; then
@@ -1500,7 +1507,7 @@ config_load() {
   file=$HOME/.config/herdr/config.toml
   [[ ${XDG_CONFIG_HOME-} != /* ]] || file=$XDG_CONFIG_HOME/herdr/config.toml
   [[ ${HERDR_CONFIG_PATH-} != /* ]] || file=$HERDR_CONFIG_PATH
-  CONFIG_THERE=0 CONFIG_MANAGED=""
+  CONFIG_THERE=0 CONFIG_MANAGED="" CONFIG_GROUP="" CONFIG_MODE=""
   if [[ -e $file ]]; then CONFIG_THERE=1
   elif [[ -L $file ]]; then die "the config is a link to a file that is not there"; fi
   [[ ! -L $file ]] || link=$(readlink -- "$file" && printf x) || die "could not read the config"
@@ -1512,6 +1519,7 @@ config_load() {
     [[ -f $CONFIG_REAL ]] || die "the config is not a regular file"
     head -c "$((CONFIG_BYTE_CAP + 1))" -- "$CONFIG_REAL" > "$1" 2>/dev/null || die "could not read the config"
     meta=$(stat -c '%d %i %u %g %a' -- "$CONFIG_REAL" 2>/dev/null) || die "could not read the config"
+    read -r _ _ _ CONFIG_GROUP CONFIG_MODE <<< "$meta"
   fi
   dir=${CONFIG_REAL%/*}
   while [[ -n $dir && ! -e $dir ]]; do dir=${dir%/*}; done
@@ -1524,14 +1532,20 @@ config_load() {
   CONFIG_STATE=${CONFIG_STATE%% *}
 }
 
+# config_access <copy> <group> <mode>: who may read the copy. The group first:
+# until it is right, only the user may.
+config_access() {
+  chgrp -- "$2" "$1" 2>/dev/null && chmod -- "$3" "$1" 2>/dev/null
+}
+
 # config_answer <file>: a checked answer of the host's, on one line, or status 1.
 config_answer() {
   jq -sce --arg host "$HOST" --arg errors "$CONFIG_ERRORS" "$HEALTH_JQ"'
     def sum: type == "string" and test("\\A[0-9a-f]{64}\\z");
     if length == 1 and (.[0] | type) == "object" then .[0] else error("shape") end
-    | if .ok == true and (.state | sum) and (.sha | sum) and (.real | type) == "string" and (.content | type) == "string"
+    | if .ok == true and (.state | sum) and (.sha | sum) and (.there | type) == "boolean" and (.real | type) == "string" and (.content | type) == "string"
         and (.managed == "" or .managed == "nix" or .managed == "read-only") then
-        {ok, state, sha, real: (.real[:4096] | line), managed, content}
+        {ok, state, sha, there, real: (.real[:4096] | line), managed, content}
       elif .ok == true and .saved == true and (.backup | type) == "string" then
         {ok, saved, backup: (.backup[:4096] | line)}
       elif .ok == false and (.error | type) == "string" and (.error as $e | $errors | split("\n") | index($e)) != null then
@@ -1547,8 +1561,8 @@ cmd_config_read() {
     config_load "$RUN_DIR/config"
     config_text "$RUN_DIR/config"
     base64 -w0 < "$RUN_DIR/config" > "$RUN_DIR/config.b64" || die "could not read the config"
-    jq -nc --arg state "$CONFIG_STATE" --arg sha "$CONFIG_SHA" --arg real "$CONFIG_REAL" --arg managed "$CONFIG_MANAGED" \
-      --rawfile content "$RUN_DIR/config.b64" '{ok: true, $state, $sha, $real, $managed, $content}'
+    jq -nc --arg state "$CONFIG_STATE" --arg sha "$CONFIG_SHA" --arg real "$CONFIG_REAL" --arg managed "$CONFIG_MANAGED" --argjson there "$CONFIG_THERE" \
+      --rawfile content "$RUN_DIR/config.b64" '{ok: true, $state, $sha, there: ($there == 1), $real, $managed, $content}'
     return
   fi
   remote_script config-read
@@ -1588,7 +1602,8 @@ cmd_config_write() {
   rc=0
   remote_run config-read 8 || rc=$?
   if (( rc == 0 )) && config_answer "$RUN_DIR/remote.out" > "$RUN_DIR/answer" &&
-      jq -e --arg sha "$sha" '.sha == $sha' "$RUN_DIR/answer" >/dev/null; then
+      jq -e '.there == true and has("content")' "$RUN_DIR/answer" >/dev/null &&
+      jq -r .content "$RUN_DIR/answer" | base64 -d 2>/dev/null | cmp -s - "$RUN_DIR/config"; then
     jq -nc --arg e "$HOST: the new file is in place; the host did not say where the backup is" \
       '{ok: false, unknown: true, placed: true, error: $e, sessions: []}'
   else
@@ -1600,7 +1615,7 @@ cmd_config_write() {
 # The host's side of config-write. Only from stdin with a file in front, so
 # nobody replaces this machine's own config with it by accident.
 cmd_config_receive() {
-  local want=${1-} new=${2-} old dir base lock rc=0 stamp name n backup=""
+  local want=${1-} new=${2-} old dir base group mode lock rc=0 stamp name n backup=""
   [[ -z $SCRIPT && -n ${HERDR_NEW_CONFIG+x} && $want =~ ^[0-9a-f]{64}$ && $new =~ ^[0-9a-f]{64}$ ]] ||
     die "config-receive is for config-write only"
   config_tools flock
@@ -1613,7 +1628,7 @@ cmd_config_receive() {
   config_load "$old"
   config_writable
   [[ $CONFIG_STATE == "$want" ]] || die "the file changed on the host while you were editing"
-  dir=${CONFIG_REAL%/*} base=${CONFIG_REAL##*/}
+  dir=${CONFIG_REAL%/*} base=${CONFIG_REAL##*/} group=$CONFIG_GROUP mode=$CONFIG_MODE
   (umask "$INHERITED_UMASK"; mkdir -p -- "$dir") 2>/dev/null || die "could not write the config"
   CONFIG_NEW=$(mktemp "$dir/.config.toml.XXXXXX" 2>/dev/null) || die "could not write the config"
   printf '%s' "$HERDR_NEW_CONFIG" | base64 -d > "$CONFIG_NEW" 2>/dev/null &&
@@ -1634,7 +1649,7 @@ cmd_config_receive() {
     CONFIG_COPY=$(mktemp "$dir/.config.toml.XXXXXX" 2>/dev/null) || die "could not keep a backup"
     cat -- "$old" > "$CONFIG_COPY" 2>/dev/null || die "could not keep a backup"
     cmp -s -- "$old" "$CONFIG_COPY" || die "could not keep a backup"
-    chmod --reference="$CONFIG_REAL" -- "$CONFIG_COPY" 2>/dev/null || die "could not keep a backup"
+    config_access "$CONFIG_COPY" "$group" "$mode" || die "could not keep a backup"
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
     for n in "" -2 -3 -4 -5 -6 -7 -8 -9; do
       name="$dir/$base.bak-$stamp$n"
@@ -1643,7 +1658,7 @@ cmd_config_receive() {
       [[ -e $CONFIG_COPY ]] || { backup=$name; CONFIG_COPY=""; break; }
     done
     [[ -n $backup ]] || die "could not keep a backup"
-    chmod --reference="$CONFIG_REAL" -- "$CONFIG_NEW" 2>/dev/null || die "could not write the config"
+    config_access "$CONFIG_NEW" "$group" "$mode" || die "could not write the config"
   fi
   bounded 5 sync -- "$CONFIG_NEW" 2>/dev/null {lock}>&- || die "could not write the config"
 
@@ -1673,6 +1688,28 @@ visible() {
     -e $'s/\xe2\x81[\xa6-\xa9]/<text direction>/g' -e $'s/\xd8\x9c/<text direction>/g'
 }
 
+# config_reason <answer> <words without one>
+config_reason() {
+  local error
+  error=$(jq -r '.error // empty' <<< "$1" 2>/dev/null) || error=""
+  printf '%s\n' "${error:-$2}"
+}
+
+# copy_done <file>: removes the user's copy if it is the same as that file;
+# otherwise it stays, status 1. It is taken out of an open editor's reach first,
+# and nothing else in the folder is removed. Uses $dir of cmd_config_edit.
+copy_done() {
+  mv -T -- "$dir/config.toml" "$dir/.done" 2>/dev/null || return 1
+  if cmp -s -- "$1" "$dir/.done"; then
+    rm -f -- "$dir/.done"
+    [[ ! -e $dir/config.toml ]] || return 1
+    rmdir -- "$dir" 2>/dev/null || printf 'Your editor left files in %s\n' "$dir"
+    return 0
+  fi
+  mv -nT -- "$dir/.done" "$dir/config.toml" 2>/dev/null || true
+  return 1
+}
+
 # ask <question>: the answer in $REPLY. The end of the input is no answer: status 1.
 ask() {
   printf '%s ' "$1"
@@ -1696,12 +1733,12 @@ config_edit() {
   run_dir_init || die "could not make a temporary directory"
   old="$RUN_DIR/old.toml" new="$RUN_DIR/new.toml"
   printf 'Reading the herdr config of %s ...\n' "$HOST"
-  answer=$("$SCRIPT" --host "$HOST" config-read)
+  answer=$("$SCRIPT" --host "$HOST" config-read) || answer=""
   if ! jq -e .ok <<< "$answer" >/dev/null 2>&1; then
-    jq -r .error <<< "$answer"
+    config_reason "$answer" "could not read the config"
     return
   fi
-  state=$(jq -r .state <<< "$answer") real=$(jq -r .real <<< "$answer") managed=$(jq -r .managed <<< "$answer")
+  state=$(jq -r .state <<< "$answer") real=$(jq -r .real <<< "$answer" | visible) managed=$(jq -r .managed <<< "$answer")
   jq -r .content <<< "$answer" | base64 -d > "$old"
 
   # A signal the keyboard sends is the editor's or the pager's while one is open.
@@ -1712,7 +1749,7 @@ config_edit() {
     printf 'The file is %s\n' "$real"
     ask 'Enter shows it, q stops.' && [[ $REPLY != q ]] || return 0
     trap : INT
-    env -u LESS -u LESSOPEN -u LESSCLOSE LESSSECURE=1 less -- "$old" || cat -- "$old"
+    env -u LESS -u LESSOPEN -u LESSCLOSE LESSSECURE=1 less -- "$old" || visible < "$old"
     trap 'exit 143' INT
     return
   fi
@@ -1737,7 +1774,7 @@ config_edit() {
     while cmp -s -- "$old" "$dir/config.toml"; do
       if ! ask 'Nothing has changed yet. Enter looks again, q stops.' || [[ $REPLY == q ]]; then
         # Still nothing, or it was saved while the question was open.
-        if cmp -s -- "$old" "$dir/config.toml"; then rm -rf -- "$dir"; fi
+        copy_done "$old"
         return
       fi
     done
@@ -1746,27 +1783,32 @@ config_edit() {
     # config_text ends this subshell with its reason.
     problem=$(config_text "$new")
     if [[ -n $problem ]]; then
-      jq -r .error <<< "$problem"
+      config_reason "$problem" "could not read your copy"
     else
       printf '\n'
-      diff -u --label "$HOST now" --label "$HOST new" -- "$old" "$new" | visible || true
+      rc=0
+      diff -u --label "$HOST now" --label "$HOST new" -- "$old" "$new" > "$RUN_DIR/diff" || rc=$?
+      # 1 is "they differ". What could not be shown is not asked about.
+      if (( rc != 1 )) || ! visible < "$RUN_DIR/diff"; then
+        printf 'Could not show the difference, so nothing was saved.\n'
+        return
+      fi
       printf '\n'
       if ! ask "Save this on $HOST? [y/N]" || [[ ! ${REPLY,,} =~ ^(y|yes)$ ]]; then
         printf 'Nothing was saved.\n'
         return
       fi
-      answer=$("$SCRIPT" --host "$HOST" config-write "$state" "$new")
+      answer=$("$SCRIPT" --host "$HOST" config-write "$state" "$new") || answer=""
       if jq -e '.ok == true and .saved == true' <<< "$answer" >/dev/null 2>&1; then
         printf 'Saved.'
-        jq -r 'if .backup == "" then "" else " The old file is \(.backup)" end' <<< "$answer"
+        jq -r 'if .backup == "" then "" else " The old file is \(.backup)" end' <<< "$answer" | visible
         printf 'A running herdr reads it after this command on %s:\n  herdr server reload-config\n' "$HOST"
-        if cmp -s -- "$new" "$dir/config.toml"; then rm -rf -- "$dir"
-        else printf 'Your copy has changed since; that part is not saved.\n'; fi
+        copy_done "$new" || printf 'Your copy has changed since; that part is not saved.\n'
         return
       fi
-      jq -r .error <<< "$answer"
+      config_reason "$answer" "could not tell whether the file was saved"
       jq -e .refused <<< "$answer" >/dev/null 2>&1 || return 0
-      jq -r .reasons <<< "$answer"
+      jq -r .reasons <<< "$answer" | visible
     fi
     if ! ask 'Edit again? [Y/n]' || [[ ${REPLY,,} =~ ^(n|no)$ ]]; then
       printf 'Nothing was saved.\n'

@@ -222,8 +222,9 @@ ShellRoot {
         return same(view.statusText, "Saving…", "it says so")
       })
       // While it is being saved no key writes.
-      add(function () { key(Qt.Key_Return); key("j"); key(Qt.Key_Return); key("n"); key("k"); key("k"); key("x") }, settled, function () {
+      add(function () { key(Qt.Key_Return); key("j"); key(Qt.Key_Return); key("n"); key("k"); key("k"); key("e"); key("x") }, settled, function () {
         return same([saves().length, menu.inputMode, view.confirmName], [1, "", ""], "one change at a time")
+          && same(calls().filter(function (l) { return / config-open/.test(l) }), [], "and no edit")
       })
       add(function () { menu.close(); if (which !== "save") loader.active = false }, settled, function () {
         return same(onDisk().hosts, ["alpha", "beta"], "not saved yet")

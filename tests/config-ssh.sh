@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # config-read and config-write over a real ssh connection (#48): an sshd of this
-# test's own, as this user, on a loopback port, with its own keys. It starts every
-# command with an empty environment and a temporary home, so no config of the user's
-# is read or written, and ~/.ssh is not used. Needs sshd, so it runs locally, not in CI.
+# test's own, as this user, on a loopback port, with its own keys. For that sshd the
+# user's home is a temporary folder and the login shell is sh (bubblewrap puts another
+# /etc/passwd in place), and every command starts with an empty environment. So no file
+# of the user's is read or written. Needs sshd and bwrap: it runs locally, not in CI.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 script=$here/bin/herdr-sessions
 sshd=$(command -v sshd) || { echo "SKIP: no sshd found; this proves nothing"; exit 0; }
+command -v bwrap >/dev/null || { echo "SKIP: no bwrap found; this proves nothing"; exit 0; }
 real_ssh=$(command -v ssh)
 tmp=$(mktemp -d); pid=""
 finish() {
   "$tmp/bin/ssh" -O exit -o "ControlPath=$tmp/run/nixarchy-herdr-%C" box >/dev/null 2>&1 || true
-  [[ -z $pid ]] || { pkill -P "$pid"; kill "$pid"; wait "$pid"; } 2>/dev/null || true
+  [[ ! -s $tmp/sshd.pid ]] || { pkill -P "$(<"$tmp/sshd.pid")"; kill "$(<"$tmp/sshd.pid")"; } 2>/dev/null || true
+  [[ -z $pid ]] || { kill "$pid"; wait "$pid"; } 2>/dev/null || true
   rm -rf -- "$tmp"
 }
 trap finish EXIT
@@ -26,19 +29,24 @@ if grep -q nope "$HERDR_CONFIG_PATH"; then printf 'config: issues found\nunknown
 echo 'config: ok'
 FAKE
 cat > "$tmp/enter" <<ENTER
-#!/usr/bin/env bash
+#!$(command -v bash)
+printf '%s|%s' "\$HOME" "\$SHELL" > "$tmp/login"
 . "$tmp/far-env"
 exec env -i HOME="$tmp/far" PATH="$tmp/farbin:$PATH" "\${extra[@]}" bash -c "\$SSH_ORIGINAL_COMMAND"
 ENTER
 chmod +x "$tmp/farbin/herdr" "$tmp/enter"
 echo 'extra=(X=1)' > "$tmp/far-env"
 cp "$tmp/key.pub" "$tmp/authorized"
+printf '%s:x:%s:%s::%s:/bin/sh\n' "$(id -un)" "$(id -u)" "$(id -g)" "$tmp/far" > "$tmp/passwd"
+apart=(bwrap --dev-bind / / --ro-bind "$tmp/passwd" /etc/passwd)
+# Where a daemon answers for /etc/passwd, it must not be asked.
+[[ ! -d /run/nscd ]] || apart+=(--tmpfs /run/nscd)
 for ((try = 0; try < 5; try++)); do
   port=$((20000 + RANDOM % 20000))
-  printf '%s\n' "ListenAddress 127.0.0.1" "Port $port" "HostKey $tmp/hostkey" "PidFile none" "UsePAM no" "StrictModes no" \
+  printf '%s\n' "ListenAddress 127.0.0.1" "Port $port" "HostKey $tmp/hostkey" "PidFile $tmp/sshd.pid" "UsePAM no" "StrictModes no" \
     "AuthorizedKeysFile $tmp/authorized" "PasswordAuthentication no" "KbdInteractiveAuthentication no" \
     "ForceCommand $tmp/enter" > "$tmp/sshd_config"
-  "$sshd" -D -e -f "$tmp/sshd_config" 2> "$tmp/sshd.log" & pid=$!
+  "${apart[@]}" "$sshd" -D -e -f "$tmp/sshd_config" 2> "$tmp/sshd.log" & pid=$!
   for ((i = 0; i < 30; i++)); do grep -q 'Server listening' "$tmp/sshd.log" && break 2; kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
   kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; pid=""
 done
@@ -59,6 +67,7 @@ is() { jq -e "$1" <<<"$out"; }
 # Where the other side reads and writes, before anything is written there.
 seen=$(ssh box 'printf "%s|%s|%s" "$HOME" "${XDG_CONFIG_HOME-}${HERDR_CONFIG_PATH-}${XDG_CACHE_HOME-}" "$(command -v herdr)"')
 [[ $seen == "$tmp/far||$tmp/farbin/herdr" ]] || { echo "FAIL: not in the test's own folder: $seen"; exit 1; }
+[[ $(<"$tmp/login") == "$tmp/far|/bin/sh" ]] || { echo "FAIL: the login was the user's own: $(<"$tmp/login")"; exit 1; }
 printf 'a = 1\n' > "$tmp/new"; printf 'nope = 1\n' > "$tmp/bad"
 
 for place in default xdg env; do
@@ -89,11 +98,12 @@ get; touch "$tmp/far/hold"
 "$script" --host box config-write "$state" "$tmp/new" > "$tmp/answer" & writer=$!
 for ((i = 0; i < 80; i++)); do [[ -e $tmp/far/checking ]] && break; sleep 0.1; done
 check "the check has begun" test -e "$tmp/far/checking"
-pkill -P "$pid"
+pkill -P "$(<"$tmp/sshd.pid")"
 wait "$writer"; out=$(<"$tmp/answer")
 check "connection lost: could not tell" is '.ok == false and .unknown and (.placed | not) and (has("backup") | not)'
 check "connection lost: the old file is whole" test "$(cat "$conf")" = '# mine'
-rm -f -- "$tmp/far/hold"; sleep 2
+rm -f -- "$tmp/far/hold"
+for ((i = 0; i < 100; i++)); do pgrep -f "bash -s -- config-receive $state" >/dev/null || break; sleep 0.1; done
 check "afterwards: one whole file, old or new" bash -c 'cmp -s "$1" "$2" || [[ $(cat "$2") == "# mine" ]]' _ "$tmp/new" "$conf"
 check "afterwards: nothing unfinished" test -z "$(find "$tmp/far" -name '.config.toml.*')"
 get; put "$tmp/new"

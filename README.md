@@ -182,8 +182,9 @@ are asked. Enter means no.
 
 - The herdr on that host checks the new file first. If it finds anything wrong, nothing is
   saved, and you can edit again.
-- The old file stays beside the new one as `config.toml.bak-<time>`. Backups are not
-  cleaned up for you.
+- The old file stays beside the new one, with its name and `.bak-<time>` after it, such as
+  `config.toml.bak-20261231T080000Z`. If the config is a link, that is beside the file it
+  leads to. The terminal says where. Backups are not cleaned up for you.
 - If the file changed on the host while you were editing, it is left alone.
 - Unless it was saved, your copy is kept, and the terminal says where.
 - A herdr that is running there reads the new file after `herdr server reload-config`. That
@@ -192,7 +193,7 @@ are asked. Enter means no.
   machine's configuration.
 
 The host needs `flock`, `sha256sum`, `base64` and `iconv` besides `bash`, `jq` and `herdr`.
-Permissions are kept; access lists and extra attributes are not. If another program on the
+Permissions and the group are kept; access lists and extra attributes are not. If another program on the
 host saves the file at the same moment as you, one of the two changes is lost.
 
 ### Settings (after `,`)
@@ -578,10 +579,12 @@ the moment it is drawn. While a list is being built, the snapshots sit briefly
 in a private (mode 700) directory under `$XDG_RUNTIME_DIR` (or `/tmp`), which is removed
 when the refresh ends, locally or on another host. No prompt or reply is stored.
 
-It can create three files under `~/.cache/omarchy-herdr`. The demo flag
+It can create these under `~/.cache/omarchy-herdr`. The demo flag
 exists only if you turned demo mode on, `text-scale` holds the text size
 once you change it, and `hosts.lock` is empty and keeps two changes to your host
-list apart. None holds anything about you, but all outlive the plugin:
+list apart; `config.lock` does the same on a host whose herdr config you edited. None of these
+holds anything about you. `config/` does: it has the copies of hosts' herdr configs that you
+edited and did not save. Look there before you delete it. All of them outlive the plugin:
 
 ```bash
 rm -rf ~/.cache/omarchy-herdr
