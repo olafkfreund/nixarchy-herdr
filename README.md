@@ -5,7 +5,9 @@
 Your [herdr](https://herdr.dev) sessions and the coding agents inside them, on
 a keybind, in the Omarchy shell. Across machines, not just this one.
 
-![The menu: reading what an agent asks, jumping to the next agent that needs you, filtering the list, and the page of hosts](assets/menu.gif)
+[![The menu: reading what an agent asks, jumping to the next agent that needs you, filtering the list, and the page of hosts](assets/menu.gif)](https://github.com/olafkfreund/nixarchy-herdr/releases/download/v2.0.2/herdr-showcase.mp4)
+
+[Download the video](https://github.com/olafkfreund/nixarchy-herdr/releases/download/v2.0.2/herdr-showcase.mp4) (43 seconds, 3.5 MB, no sound, invented data).
 
 - **One key** opens a menu of every session and agent, here and on the hosts you
   list, and lands you on an agent's pane without starting a new session. It is
